@@ -1,0 +1,17 @@
+Qt @VERSION@ for Phorepoc OS
+
+This package uses Qt under the GNU Lesser General Public License, version 3. Qt is copyright The Qt Company Ltd. and other contributors. The texts of the LGPL and the GPL are in this folder; NOTICE.txt and THIRD-PARTY.txt name the other parts and their licences.
+
+The source of these libraries is
+
+  Qt itself, unchanged:
+    https://download.qt.io/archive/qt/6.12/@VERSION@/submodules/
+    (qtbase, qtsvg and qtdeclarative; to build, also qtshadertools)
+  the changes for Phorepoc OS, the scripts that build them, and this package:
+    https://github.com/Phorepoc/qt6, tag @TAG@
+
+The release of that tag on GitHub has the source archives of Qt beside this package.
+
+You may change Qt, build it and install your own package over this one. README.md in the repository says how.
+
+Qt is a trademark of The Qt Company Ltd. This package is not made or endorsed by The Qt Company.

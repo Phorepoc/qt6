@@ -16,7 +16,15 @@ code() { vbox controlvm "$VM" keyboardputscancode "$@" > /dev/null; sleep 0.4; }
 mouse() { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$QW/scripts/mouse.ps1" $(($1 * K)) $(($2 * K)) "${3:-0}" "${4:-0}" "$VM"; }
 tap() { mouse "$1" "$2" 1; sleep "${3:-2}"; }
 shot() { vbox controlvm "$VM" screenshotpng "$QW/shots/$1.png" 2> /dev/null; echo "shots/$1.png"; }
-text() { local s=$1; while [ -n "$s" ]; do vbox controlvm "$VM" keyboardputstring "${s:0:4}"; s=${s:4}; sleep 0.8; done; sleep 1; }
+# (the system has a British keyboard: the key of a backslash is another one than VirtualBox takes)
+text() {
+	local s=$1
+	while [ -n "$s" ]; do
+		if [ "${s:0:1}" = "\\" ]; then code 56 d6; s=${s:1}; continue; fi
+		local p=${s:0:4}; p=${p%%"\\"*}; vbox controlvm "$VM" keyboardputstring "$p"; s=${s:${#p}}; sleep 0.8
+	done
+	sleep 1
+}
 stop() { vbox controlvm "$VM" poweroff; }
 # made once: 1 GB, 2 processors, the serial port into a file, a disk and a DVD drive on IDE, an Intel network card behind NAT, no sound
 machine() {
@@ -46,7 +54,7 @@ start)
 	for f in base.vdi "${ISO:-phorepoc.iso}"; do [ -s "$Q/vm/$f" ] || { echo "vm/$f is missing, see README.md"; exit 1; }; done
 	vbox storageattach "$VM" --storagectl IDE --port 0 --device 0 --medium none > /dev/null 2>&1
 	vbox closemedium disk "$QW/vm/test.vdi" > /dev/null 2>&1	# the disk is new each time
-	drun 95 qt6-disk --memory 1g --cpus 1 -v "$QW:/q" "$IMAGE" bash /q/scripts/mkdisk.sh "$@" || exit 1
+	drun 95 qt6-disk --memory 1g --cpus 1 -e DISK="${DISK:-}" -v "$QW:/q" "$IMAGE" bash /q/scripts/mkdisk.sh "$@" || exit 1
 	machine || exit 1
 	vbox storageattach "$VM" --storagectl IDE --port 0 --device 0 --type hdd --medium "$QW/vm/test.vdi" || exit 1
 	: > "$L"; vbox startvm "$VM" --type headless | tail -1

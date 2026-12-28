@@ -2,12 +2,12 @@
 # Copyright The Phorepoc Authors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# qtest.sh NAME ["CAPTION"] -- a Qt test program (port/tests/NAME.cpp, NAME_native.cpp for native Symbian code; UID3 from uids.tsv): moc,
+# qtest.sh NAME ["CAPTION"] -- a Qt test program or an example (port/tests/NAME.cpp or port/examples/NAME.cpp, NAME_native.cpp for native Symbian code; UID3 from uids.tsv): moc,
 # compile, link; the images go to out/. A program that includes QtGui or QtWidgets gets those libraries, the platform plug-in and a
 # registration as an application (out/root). Plug-ins: the images to out/ARCH, their stubs to out/root/resource/qt6/plugins.
 . /q/scripts/env.sh
 set -e
-N=$1; I=/qt/inst-$ARCH$V; S=/q/port/tests/$N.cpp
+N=$1; I=/qt/inst-$ARCH$V; S=$(ls /q/port/{tests,examples}/$N.cpp 2>/dev/null || true)
 BS=$(ls -d /qt/{qtbase,qtsvg,qtdeclarative}-$ARCH$V 2>/dev/null || true)	# the images come from the build folders, the headers are installed
 lib() { for b in $BS; do ls $b/lib/$1.dll 2>/dev/null || true; done; }
 LIBS=$(lib Qt6Core); MODS=QtCore; SYS=; CXXN="$W/bin/sym-g++"
@@ -34,10 +34,14 @@ P=/q/out/root/resource/qt6/plugins; rm -rf $P
 for k in $(ls -d $(printf '%s/plugins/*/ ' $BS) 2>/dev/null); do n=$(basename $k); mkdir -p $P/$n; cp $k*.qtplugin $P/$n/; done
 grep -q '#include <QtQuick>' $S && bash /q/scripts/qml.sh
 if [ -n "${GUI:-}" ]; then
-	U=$(awk -v n=$N '$1 == n { print $2 }' /q/port/toolchain/uids.tsv); C=${2:-$N}
-	printf '#include <appinfo.rh>\nUID2 KUidAppRegistrationResourceFile\nUID3 %s\nRESOURCE APP_REGISTRATION_INFO\n{\napp_file = "%s";\nlocalisable_resource_file = "\\\\resource\\\\apps\\\\%s_loc";\nlocalisable_resource_id = 1;\n}\n' $U $N $N > $D/${N}_reg.rss
-	printf '#include <appinfo.rh>\nRESOURCE LOCALISABLE_APP_INFO\n{\nshort_caption = "%s";\ncaption_and_icon = CAPTION_AND_ICON_INFO { caption = "%s"; };\n}\n' "$C" "$C" > $D/${N}_loc.rss
+	U=$(awk -v n=$N '$1 == n { print $2 }' /q/port/toolchain/uids.tsv); C=${2:-$N}; ICON=
 	R=/q/out/root; mkdir -p $R/private/10003a3f/import/apps $R/resource/apps
+	if [ -f ${S%.cpp}.svg ]; then	# an icon: SVG-Tiny
+		python3 $PHOREPOC_PDK/tools/app_icon_mif.py ${S%.cpp}.svg $R/resource/apps/$N.mif
+		ICON="number_of_icons = 1; icon_file = \"\\\\resource\\\\apps\\\\$N.mif\"; "
+	fi
+	printf '#include <appinfo.rh>\nUID2 KUidAppRegistrationResourceFile\nUID3 %s\nRESOURCE APP_REGISTRATION_INFO\n{\napp_file = "%s";\nlocalisable_resource_file = "\\\\resource\\\\apps\\\\%s_loc";\nlocalisable_resource_id = 1;\n}\n' $U $N $N > $D/${N}_reg.rss
+	printf '#include <appinfo.rh>\nRESOURCE LOCALISABLE_APP_INFO\n{\nshort_caption = "%s";\ncaption_and_icon = CAPTION_AND_ICON_INFO { caption = "%s"; %s};\n}\n' "$C" "$C" "$ICON" > $D/${N}_loc.rss
 	for f in reg loc; do
 		python3 $PHOREPOC_PDK/tools/rsc.py $D/${N}_$f.rss $D/${N}_$f.rsc -I $T/build/epoc32/include || exit 1
 	done
