@@ -50,17 +50,18 @@ int main(int argc, char **argv)
     c.start();
     QTimer::singleShot(3000, &l, &QEventLoop::quit);
     l.exec();
-    qInfo("native timer 5 x 50 ms: %d runs in %lld ms; Qt timer of 20 ms meanwhile: %d", seen.native, c.elapsed(), qt);
-    CHECK("native active object in the Qt loop", ticker && seen.native == 5 && c.elapsed() < 600 && qt >= 8);
+    qint64 took = c.elapsed();              // (once: writing a line to a serial port takes its time too)
+    qInfo("native timer 5 x 50 ms: %d runs in %lld ms; Qt timer of 20 ms meanwhile: %d", seen.native, took, qt);
+    CHECK("native active object in the Qt loop", ticker && seen.native == 5 && took < 600 && qt >= 8);
     native_ticker_stop(ticker);
 
     // native code that starts the scheduler again (a dialog that waits): events, timers and signals from threads go on in it
-    qt = 0;
-    c.restart();
     bool posted = false, queued = false;
     QTimer::singleShot(0, &app, [&] { posted = true; });
     QScopedPointer<QThread> other(QThread::create([&] { QMetaObject::invokeMethod(&app, [&] { queued = true; }, Qt::QueuedConnection); }));
     other->start();
+    qt = 0;                                 // the start of a thread is not a part of the wait: 130 to 170 ms in the emulator
+    c.restart();
     native_modal_wait(200);
     const qint64 waited = c.nsecsElapsed() / 1000;
     const int during = qt;
@@ -99,8 +100,9 @@ int main(int argc, char **argv)
     QTimer::singleShot(100, &l, &QEventLoop::quit);
     c.restart();
     l.exec();
-    qInfo("modal wait in a handler: %d Qt ticks, loop ended after %lld ms", qt, c.elapsed());
-    CHECK("native modal wait in a handler of Qt", qt >= 8 && c.elapsed() >= 195 && c.elapsed() < 260);
+    took = c.elapsed();
+    qInfo("modal wait in a handler: %d Qt ticks, loop ended after %lld ms", qt, took);
+    CHECK("native modal wait in a handler of Qt", qt >= 8 && took >= 195 && took < 260);
 
     // a thread that has a loop only for native objects and signals
     c.restart();
