@@ -20,6 +20,7 @@ if grep -qE '#include <Qt(Widgets|Gui|Svg|SvgWidgets|Qml|Quick)>' $S; then
 	grep -q '#include <QtQuick>' $S && { MODS="$MODS QtNetwork QtQml QtQmlIntegration QtQmlModels QtQmlMeta QtQuick"; LIBS="$LIBS $(lib Qt6Network) $(lib Qt6Qml) $(lib Qt6QmlModels) $(lib Qt6QmlMeta) $(lib Qt6Quick)"; STACK=0x100000; }
 	CXXN="bash /q/scripts/native.sh"; GUI=1; UID2="--uid2 0x100039CE"		# KUidApp
 fi
+grep -qs "<es_sock.h>" /q/port/tests/${N}_native.cpp && SYS="$SYS -lesock -linsock"
 D=/tmp/$N; mkdir -p $D
 INC="-I$I/include -I/qt/src/qtbase/mkspecs/phorepoc-g++"; grep -q "QT_FEATURE_opengl 1" $I/include/QtGui/qtgui-config.h && INC="$INC -I$SYSIMG/gl"; for m in $MODS; do INC="$INC -I$I/include/$m"; done
 # (a module of which only single libraries are built is not installed)
@@ -27,7 +28,7 @@ for b in $BS; do [ -d $b/include ] && for m in . $MODS; do [ -d $b/include/$m ] 
 /qt/host/libexec/moc -D__symbian__ -DQ_OS_UNIX $INC -I/q/port/include $S -o $D/$N.moc
 $W/bin/pp-g++ -std=gnu++20 -O2 -DQT_CORE_LIB -DQT_NO_DEBUG $INC -I$D -c $S -o $D/$N.o
 O=$D/$N.o
-if [ -f /q/port/tests/${N}_native.cpp ]; then $CXXN -I/q/port/include -c /q/port/tests/${N}_native.cpp -o $D/native.o; O="$O $D/native.o"; fi
+if [ -f /q/port/tests/${N}_native.cpp ]; then $CXXN -I/q/port/include -idirafter $PHOREPOC_SYMBIAN/symbian-2010/oss.API_REF.Public_API/epoc32/include -c /q/port/tests/${N}_native.cpp -o $D/native.o; O="$O $D/native.o"; fi
 python3 /q/port/toolchain/p64ld.py --exe ${UID2:-} --heap 0x100000,0x8000000 --stack ${STACK:-0x40000} -o $IMG/$N.exe $O $LIBS $SYS
 mkdir -p /q/out/$ARCH$V; cp $IMG/$N.exe $IMG/phestdcxx.dll /q/out/$ARCH$V/; cp $(ls -d $(printf "%s/lib/*.dll %s/plugins/*/*.dll " $(for b in $BS; do echo $b $b; done)) 2>/dev/null) /q/out/$ARCH$V/
 P=/q/out/root/resource/qt6/plugins; rm -rf $P

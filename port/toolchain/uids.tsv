@@ -40,3 +40,5 @@ dllendtest	0xE7016A1E	# the program; the library = 0xE7016A1D
 qt6widgets	0xE7016A30
 qt6quick	0xE7016A31
 # packages: Qt 6 = 0xE7016AF0, Qt 6 examples = 0xE7016AF1 (recipes/sis.sh)
+qtdiscs	0xE7016A3E
+netstart	0xE7016A3F	0x2000
