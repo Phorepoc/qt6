@@ -41,8 +41,9 @@ machine() {
 }
 open_terminal() {
 	local n; n=$(tr -d '\0' < "$L" | wc -l)
-	for t in 1 2 3; do
-		sleep 3; code 44 c4; sleep 5; tap 371 240 4; for i in $(seq 15); do code e0 50 e0 d0; done; sleep 1; tap 53 240 5
+	for t in 1 2 3 4; do
+		sleep 3; code 44 c4; sleep 5; tap 371 240 4; for i in $(seq 15); do code e0 50 e0 d0; done; sleep 1
+		[ $((t % 2)) = 1 ] && tap 53 240 5 || { code e0 48 e0 c8; code e0 48 e0 c8; sleep 1; tap 53 100 5; }	# (one more row with some programs)
 		tr -d '\0' < "$L" | tail -n +$((n + 1)) | grep -aq 'e7015900.Terminal' && { sleep 2; shot terminal; exit; }
 		code 41 c1; sleep 1; code 42 c2; sleep 3			# out of what opened instead
 	done
