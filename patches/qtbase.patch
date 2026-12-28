@@ -3273,10 +3273,10 @@ index 00000000..f4555353
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
 new file mode 100644
-index 00000000..cac045ab
+index 00000000..c578b788
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,630 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3307,6 +3307,7 @@ index 00000000..cac045ab
 +#include <aknsconstants.h>
 +#include <eikdef.h>
 +#include <coeinput.h>
++#include <phorepoc/phewheel.h>
 +
 +#include "qphorepocnative.h"
 +#include "qphorepoctext_p.h"
@@ -3315,20 +3316,6 @@ index 00000000..cac045ab
 +static class CQtAppUi* TheUi;
 +static TTrapHandler* TheFrameworkTrap;
 +static TBool HasMouse;
-+// The wheel, as phorepoc/phewheel.h of Phorepoc's core describes it. A system without it answers KErrNotSupported.
-+const TInt KWheelTake = 0x504A, KWheelEvent = 0x5057;
-+struct TWheelEvent
-+	{
-+	TPoint iPosition, iScreen;
-+	TUint iWindow;										// the handle of the window under the pointer
-+	TUint iModifiers;
-+	TInt iSteps;
-+	};
-+class RWheelSession : public RWsSession
-+	{
-+public:
-+	TInt Take() { return SendReceive(KWheelTake, TIpcArgs(TInt(ETrue))); }
-+	};
 +static class qsym_window* TheWindows;
 +static TRgb FrameBack = KRgbBlack, FrameText = KRgbWhite;
 +
@@ -3525,7 +3512,7 @@ index 00000000..cac045ab
 +		const TPoint p = PositionRelativeToScreen();
 +		(*TheEvents.pointer)(iCookie, QSYM_MOUSE, aEnter ? QSYM_POINTER_ENTER : QSYM_POINTER_LEAVE, 0, p.iX, p.iY, 0);
 +		}
-+	static void Wheel(const TWheelEvent& aEvent)
++	static void Wheel(const TPheWheelEvent& aEvent)
 +		{
 +		for (qsym_window* w = TheWindows; w; w = w->iNext)
 +			if (TUint(TUintPtr(static_cast<CCoeControl*>(w))) == aEvent.iWindow)	// (handles have 32 bits)
@@ -3703,10 +3690,10 @@ index 00000000..cac045ab
 +// The control environment has no use for enter and exit; only the windows here ask for them
 +void CQtAppUi::HandleWsEventL(const TWsEvent& aEvent, CCoeControl* aDestination)
 +	{
-+	if (aEvent.Type() == KWheelEvent)
++	if (const TPheWheelEvent* wheel = PheWheel::Event(aEvent))
 +		{
 +		if (TheEvents.wheel)
-+			qsym_window::Wheel(*reinterpret_cast<const TWheelEvent*>(aEvent.EventData()));
++			qsym_window::Wheel(*wheel);
 +		}
 +	else if (HasMouse && aDestination && TheEvents.pointer && (aEvent.Type() == EEventPointerEnter || aEvent.Type() == EEventPointerExit))
 +		static_cast<qsym_window*>(aDestination)->EnterExit(aEvent.Type() == EEventPointerEnter);
@@ -3737,7 +3724,7 @@ index 00000000..cac045ab
 +		User::SetTrapHandler(mine);
 +		return r;
 +		}
-+	r = static_cast<RWheelSession&>(env->WsSession()).Take();		// without it a step of the wheel arrives as a short drag
++	r = PheWheel::Take(env->WsSession());		// without it a step of the wheel arrives as a short drag
 +	if (r != KErrNone && r != KErrNotSupported)
 +		RDebug::Printf("[qphorepoc] wheel: %d", r);
 +	TheFrameworkTrap = User::SetTrapHandler(mine);
