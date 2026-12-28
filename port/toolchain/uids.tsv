@@ -1,0 +1,38 @@
+# Copyright The Phorepoc Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+# image name (without .dll / .exe)	UID3	capabilities (a bit mask; none: a program has 0, a library all but TCB) -- read by p64ld.py when the link line has no --uid3
+phestdcxx	0xE7016A00
+Qt6Core	0xE7016A01
+Qt6Gui	0xE7016A02
+Qt6Widgets	0xE7016A03
+Qt6Network	0xE7016A04
+Qt6Svg	0xE7016A05
+Qt6Qml	0xE7016A06
+Qt6Quick	0xE7016A07
+Qt6OpenGL	0xE7016A08
+Qt6Xml	0xE7016A09
+Qt6Concurrent	0xE7016A0A
+qt6_platforms_qphorepoc	0xE7016A0F
+cxxtest	0xE7016A10
+qtcoretest	0xE7016A11
+qtaotest	0xE7016A12
+qtguitest	0xE7016A13
+freeram	0xE7016A14
+qttexttest	0xE7016A15	0x20
+qtnettest	0xE7016A16	0x2000
+qtsvgtest	0xE7016A17
+qtquicktest	0xE7016A18
+socktest	0xE7016A19	0x2000
+sockblock	0xE7016A1A	0x2000
+qtcontrolstest	0xE7016A1B
+Qt6QmlModels	0xE7016A20
+Qt6QmlMeta	0xE7016A21
+Qt6QmlWorkerScript	0xE7016A22
+Qt6SvgWidgets	0xE7016A23
+Qt6QuickTemplates2	0xE7016A24
+Qt6QuickLayouts	0xE7016A25
+Qt6QuickControls2	0xE7016A26
+Qt6QuickControls2Impl	0xE7016A27
+Qt6QuickControls2Basic	0xE7016A28
+Qt6QuickControls2BasicStyleImpl	0xE7016A29
+ldrprobe	0xE7016A1C

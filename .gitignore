@@ -1,0 +1,10 @@
+src/
+dl/
+logs/
+vm/
+out/
+shots/
+msgs/
+__pycache__/
+ref/
+scripts/local.env

@@ -1,0 +1,369 @@
+diff --git a/src/3rdparty/masm/wtf/OSAllocatorPhorepoc.cpp b/src/3rdparty/masm/wtf/OSAllocatorPhorepoc.cpp
+new file mode 100644
+index 00000000..e38cc911
+--- /dev/null
++++ b/src/3rdparty/masm/wtf/OSAllocatorPhorepoc.cpp
+@@ -0,0 +1,57 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++// A disconnected chunk of the kernel for each reservation. Memory for code is not here (the JIT is off).
++
++#include "config.h"
++#include "OSAllocator.h"
++
++#include <wtf/Assertions.h>
++#include <wtf/PageBlock.h>
++
++#include <phq_native.h>
++
++namespace WTF {
++
++void *OSAllocator::reserveUncommitted(size_t bytes, Usage, bool, bool executable)
++{
++    void *result = executable ? nullptr : phq_pages_reserve(bytes);
++    if (!result)
++        CRASH();
++    return result;
++}
++
++void *OSAllocator::reserveAndCommit(size_t bytes, Usage usage, bool writable, bool executable, bool includesGuardPages)
++{
++    void *result = reserveUncommitted(bytes, usage, writable, executable);
++    if (includesGuardPages)
++        commit(static_cast<char *>(result) + pageSize(), bytes - 2 * pageSize(), writable, executable);
++    else
++        commit(result, bytes, writable, executable);
++    return result;
++}
++
++void OSAllocator::commit(void *address, size_t bytes, bool, bool)
++{
++    if (phq_pages_commit(address, bytes) != 0)
++        CRASH();
++}
++
++void OSAllocator::decommit(void *address, size_t bytes)
++{
++    if (phq_pages_decommit(address, bytes) != 0)
++        CRASH();
++}
++
++void OSAllocator::releaseDecommitted(void *address, size_t)
++{
++    if (phq_pages_release(address) != 0)
++        CRASH();
++}
++
++bool OSAllocator::canAllocateExecutableMemory()
++{
++    return false;
++}
++
++} // namespace WTF
+diff --git a/src/3rdparty/masm/wtf/Platform.h b/src/3rdparty/masm/wtf/Platform.h
+index fb2bb447..47744916 100644
+--- a/src/3rdparty/masm/wtf/Platform.h
++++ b/src/3rdparty/masm/wtf/Platform.h
+@@ -407,6 +407,11 @@
+ #define WTF_OS_LINUX 1
+ #endif
+ 
++/* OS(PHOREPOC) - Phorepoc OS, with its POSIX libraries (no mmap() of pages without memory) */
++#if defined(__symbian__)
++#define WTF_OS_PHOREPOC 1
++#endif
++
+ /* OS(NETBSD) - NetBSD */
+ #if defined(__NetBSD__)
+ #define WTF_OS_NETBSD 1
+@@ -466,6 +471,7 @@
+     || OS(QNX)              \
+     || OS(RTEMS)            \
+     || OS(SOLARIS)          \
++    || OS(PHOREPOC)          \
+     || OS(VXWORKS)          \
+     || defined(unix)        \
+     || defined(__unix)      \
+@@ -632,7 +638,7 @@
+ 
+ #if OS(UNIX)
+ #define HAVE_ERRNO_H 1
+-#if !OS(INTEGRITY)
++#if !OS(INTEGRITY) && !OS(PHOREPOC)
+ #define HAVE_MMAP 1
+ #endif
+ #define HAVE_SIGNAL_H 1
+diff --git a/src/qml/CMakeLists.txt b/src/qml/CMakeLists.txt
+index 19a15f75..c972f87b 100644
+--- a/src/qml/CMakeLists.txt
++++ b/src/qml/CMakeLists.txt
+@@ -762,7 +762,12 @@ qt_internal_extend_target(Qml CONDITION INTEGRITY
+         ../3rdparty/masm/wtf/OSAllocatorIntegrity.cpp
+ )
+ 
+-qt_internal_extend_target(Qml CONDITION UNIX AND NOT INTEGRITY
++qt_internal_extend_target(Qml CONDITION PHOREPOC
++    SOURCES
++        ../3rdparty/masm/wtf/OSAllocatorPhorepoc.cpp
++)
++
++qt_internal_extend_target(Qml CONDITION UNIX AND NOT INTEGRITY AND NOT PHOREPOC
+     SOURCES
+         ../3rdparty/masm/wtf/OSAllocatorPosix.cpp
+ )
+diff --git a/src/qml/Qt6QmlMacros.cmake b/src/qml/Qt6QmlMacros.cmake
+index 3dafee0e..ef90cb02 100644
+--- a/src/qml/Qt6QmlMacros.cmake
++++ b/src/qml/Qt6QmlMacros.cmake
+@@ -3110,6 +3110,16 @@ function(qt6_add_qml_plugin target)
+         endif()
+     endif()
+ 
++    if(PHOREPOC AND arg_URI)
++        # Libraries of all programs are in one directory, \sys\bin, so the name of the library comes from
++        # the URI. The qmldir file keeps the plugin's own name: that is the one of the stub beside it.
++        string(REPLACE "." "_" phorepoc_library_name "qt6_qml_${arg_URI}")
++        set_target_properties(${target}
++            PROPERTIES
++            LIBRARY_OUTPUT_NAME "${phorepoc_library_name}"
++        )
++    endif()
++
+     if(NOT arg_OUTPUT_DIRECTORY AND arg_BACKING_TARGET AND TARGET ${arg_BACKING_TARGET})
+         get_target_property(arg_OUTPUT_DIRECTORY ${arg_BACKING_TARGET} QT_QML_MODULE_OUTPUT_DIRECTORY)
+     endif()
+diff --git a/src/qml/jsruntime/qv4compilationunitmapper_unix.cpp b/src/qml/jsruntime/qv4compilationunitmapper_unix.cpp
+index 9675acf8..00dd0106 100644
+--- a/src/qml/jsruntime/qv4compilationunitmapper_unix.cpp
++++ b/src/qml/jsruntime/qv4compilationunitmapper_unix.cpp
+@@ -56,11 +56,21 @@ CompiledData::Unit *CompilationUnitMapper::open(const QString &cacheFileName, co
+         return nullptr;
+     }
+ 
++#ifdef Q_OS_PHOREPOC
++    // The C library's mmap() of a file is a copy too
++    void *ptr = malloc(length);
++    if (!ptr || lseek(fd, 0, SEEK_SET) != 0 || qt_safe_read(fd, ptr, length) != qint64(length)) {
++        *errorString = qt_error_string(ptr ? errno : ENOMEM);
++        free(ptr);
++        return nullptr;
++    }
++#else
+     void *ptr = mmap(nullptr, length, PROT_READ, MAP_SHARED, fd, /*offset*/0);
+     if (ptr == MAP_FAILED) {
+         *errorString = qt_error_string(errno);
+         return nullptr;
+     }
++#endif
+     dataPtr = ptr;
+ 
+     return reinterpret_cast<CompiledData::Unit*>(dataPtr);
+@@ -76,7 +86,11 @@ void CompilationUnitMapper::close()
+         // on the disk, so the kernel is free to release the pages and all that remains is the
+         // address space allocation.
+         if (!(reinterpret_cast<CompiledData::Unit*>(dataPtr)->flags & CompiledData::Unit::StaticData))
++#ifdef Q_OS_PHOREPOC
++            free(dataPtr);
++#else
+             munmap(dataPtr, length);
++#endif
+     }
+     dataPtr = nullptr;
+ }
+diff --git a/src/qml/memory/qv4mm.cpp b/src/qml/memory/qv4mm.cpp
+index 6fe55ebb..51760b2d 100644
+--- a/src/qml/memory/qv4mm.cpp
++++ b/src/qml/memory/qv4mm.cpp
+@@ -140,7 +140,7 @@ struct MemorySegment {
+ 
+         size_t pageSize = WTF::pageSize();
+         size = (size + pageSize - 1) & ~(pageSize - 1);
+-#if !defined(Q_OS_LINUX) && !defined(Q_OS_WIN)
++#if !defined(Q_OS_LINUX) && !defined(Q_OS_WIN) && !defined(Q_OS_PHOREPOC)
+         // Linux and Windows zero out pages that have been decommitted and get committed again.
+         // unfortunately that's not true on other OSes (e.g. BSD based ones), so zero out the
+         // memory before decommit, so that we can be sure that all chunks we allocate will be
+diff --git a/src/qml/memory/qv4stacklimits.cpp b/src/qml/memory/qv4stacklimits.cpp
+index 4f3c2193..1d767e91 100644
+--- a/src/qml/memory/qv4stacklimits.cpp
++++ b/src/qml/memory/qv4stacklimits.cpp
+@@ -37,6 +37,8 @@
+ #  include <taskLib.h>
+ #elif defined(Q_OS_WASM)
+ #  include <emscripten/stack.h>
++#elif defined(Q_OS_PHOREPOC)
++#  include <phq_native.h>
+ #endif
+ 
+ QT_BEGIN_NAMESPACE
+@@ -213,6 +215,18 @@ StackProperties stackProperties()
+     return createStackProperties(reinterpret_cast<void *>(base), size);
+ }
+ 
++#elif defined(Q_OS_PHOREPOC)
++
++StackProperties stackProperties()
++{
++    void *lowest, *end;
++    if (const int r = phq_stack(&lowest, &end); r != 0)
++        qFatal("Cannot find the stack: %d", r);
++    const qsizetype size = static_cast<char *>(end) - static_cast<char *>(lowest);
++    // A stack never grows here, and small ones are usual
++    return createStackProperties(end, size, qMin(qsizetype(PlatformSafetyMargin), size / 4));
++}
++
+ #elif defined(Q_OS_VXWORKS)
+ 
+ StackProperties stackProperties()
+diff --git a/src/qml/qml/ftw/qqmlthread_impl.cpp b/src/qml/qml/ftw/qqmlthread_impl.cpp
+index df5e38c5..5b4364ac 100644
+--- a/src/qml/qml/ftw/qqmlthread_impl.cpp
++++ b/src/qml/qml/ftw/qqmlthread_impl.cpp
+@@ -98,7 +98,11 @@ QQmlThreadPrivate::QQmlThreadPrivate(QQmlThread *q) : q(q), m_threadObject(this)
+     setObjectName(QStringLiteral("QQmlThread"));
+     // This size is aligned with the recursion depth limits in the parser/codegen. In case of
+     // absurd content we want to hit the recursion checks instead of running out of stack.
++#ifdef Q_OS_PHOREPOC
++    setStackSize(1024 * 1024);      // the largest the kernel gives a thread
++#else
+     setStackSize(8 * 1024 * 1024);
++#endif
+ }
+ 
+ bool QQmlThreadPrivate::event(QEvent *e)
+diff --git a/src/qml/qml/qqmlplatform.cpp b/src/qml/qml/qqmlplatform.cpp
+index afaf96db..fdfc46e2 100644
+--- a/src/qml/qml/qqmlplatform.cpp
++++ b/src/qml/qml/qqmlplatform.cpp
+@@ -46,6 +46,8 @@ QString QQmlPlatform::os()
+     return QStringLiteral("qnx");
+ #elif defined(Q_OS_WASM)
+     return QStringLiteral("wasm");
++#elif defined(Q_OS_PHOREPOC)
++    return QStringLiteral("phorepoc");
+ #elif defined(Q_OS_UNIX)
+     return QStringLiteral("unix");
+ #else
+diff --git a/src/qml/qml/qqmlpluginimporter.cpp b/src/qml/qml/qqmlpluginimporter.cpp
+index 76a2ed0b..d3eb57f2 100644
+--- a/src/qml/qml/qqmlpluginimporter.cpp
++++ b/src/qml/qml/qqmlpluginimporter.cpp
+@@ -502,6 +502,10 @@ QString QQmlPluginImporter::resolvePlugin(const QString &qmldirPluginPath, const
+         QLatin1String(".so"),
+         QLatin1String(".bundle")
+     };
++#elif defined(Q_OS_PHOREPOC)
++    // The library itself is in \sys\bin; beside the qmldir file is its stub (qlibrary_phorepoc.cpp)
++    static const QString prefix;
++    static const QStringList suffixes = { QLatin1String(".qtplugin") };
+ #else  // Unix
+     static const QString prefix = QLatin1String("lib");
+     static const QStringList suffixes = {
+diff --git a/src/qml/qml/qqmltypeloader.cpp b/src/qml/qml/qqmltypeloader.cpp
+index 6854cf07..6dcc6327 100644
+--- a/src/qml/qml/qqmltypeloader.cpp
++++ b/src/qml/qml/qqmltypeloader.cpp
+@@ -502,7 +502,7 @@ void QQmlTypeLoader::setCachedUnit(const QQmlDataBlob::Ptr &blob, const QQmlPriv
+ 
+ static bool isPathAbsolute(const QString &path)
+ {
+-#if defined(Q_OS_UNIX)
++#if defined(Q_OS_UNIX) && !defined(Q_OS_PHOREPOC)
+     return (path.at(0) == QLatin1Char('/'));
+ #else
+     QFileInfo fi(path);
+@@ -1566,6 +1566,19 @@ static constexpr QDirListing::IteratorFlags dirListingFlags()
+     return QDirListing::IteratorFlag::CaseSensitive | QDirListing::IteratorFlag::IncludeHidden;
+ }
+ 
++#if defined(Q_OS_PHOREPOC)
++// A name in capitals that fits into 8.3 characters may be a short name of a FAT disk that was written on a PC: other
++// systems store "qmldir" without a long name, with a flag for its small letters that the file server does not know.
++// Its case is unknown then, and it counts as written in small letters, too. Names in mixed case always have a long name.
++static bool isShortNameInCapitals(const QString &name)
++{
++    const qsizetype dot = name.indexOf(u'.');
++    const qsizetype base = dot < 0 ? name.size() : dot;
++    return base > 0 && base <= 8 && name.size() - base <= 4 && name.indexOf(u'.', dot + 1) < 0
++            && name == name.toUpper() && name != name.toLower();
++}
++#endif
++
+ enum class FileSetPopulateResult { NotFound, Found, Overflow };
+ static FileSetPopulateResult populateFileSet(
+         QCache<QString, bool> *fileSet, const QString &path, const QString &file)
+@@ -1577,6 +1590,14 @@ static FileSetPopulateResult populateFileSet(
+         if (next == file)
+             seen = true;
+         fileSet->insert(next, new bool(true));
++#if defined(Q_OS_PHOREPOC)
++        if (isShortNameInCapitals(next)) {
++            const QString small = next.toLower();
++            if (small == file)
++                seen = true;
++            fileSet->insert(small, new bool(true));
++        }
++#endif
+         if (fileSet->totalCost() == fileSet->maxCost())
+             break;
+     }
+@@ -1681,7 +1702,13 @@ bool QQmlTypeLoader::fileExists(const QString &dirPath, const QString &file) con
+     }
+ 
+     const QDirListing singleFile(dir.path(), {file}, dirListingFlags());
+-    const bool exists = singleFile.begin() != singleFile.end();
++    bool exists = singleFile.begin() != singleFile.end();
++#if defined(Q_OS_PHOREPOC)
++    if (const QString capitals = file.toUpper(); !exists && file == file.toLower() && isShortNameInCapitals(capitals)) {
++        const QDirListing shortName(dir.path(), {capitals}, dirListingFlags());
++        exists = shortName.begin() != shortName.end();
++    }
++#endif
+     fileSet->insert(file, new bool(exists));
+     Q_ASSERT(fileSet->totalCost() == fileSet->maxCost());
+     return exists;
+diff --git a/src/quick/scenegraph/qsgthreadedrenderloop.cpp b/src/quick/scenegraph/qsgthreadedrenderloop.cpp
+index e8330257..371a85e5 100644
+--- a/src/quick/scenegraph/qsgthreadedrenderloop.cpp
++++ b/src/quick/scenegraph/qsgthreadedrenderloop.cpp
+@@ -235,7 +235,7 @@ public:
+         , stopEventProcessing(false)
+     {
+         sgrc = static_cast<QSGDefaultRenderContext *>(renderContext);
+-#if defined(Q_OS_QNX) || defined(Q_OS_INTEGRITY)
++#if defined(Q_OS_QNX) || defined(Q_OS_INTEGRITY) || defined(Q_OS_PHOREPOC)
+         // The render thread requires a larger stack than the default (256k).
+         setStackSize(1024 * 1024);
+ #endif
+diff --git a/tools/CMakeLists.txt b/tools/CMakeLists.txt
+index d1102c6f..e3a97ac5 100644
+--- a/tools/CMakeLists.txt
++++ b/tools/CMakeLists.txt
+@@ -40,7 +40,7 @@ if(NOT (ANDROID OR WASM OR IOS OR VISIONOS OR rtems OR OHOS))
+     if(QT_FEATURE_qml_preview)
+         add_subdirectory(qmlpreview)
+     endif()
+-    if(QT_BUILD_SHARED_LIBS AND TARGET Qt::Quick)
++    if(QT_BUILD_SHARED_LIBS AND TARGET Qt::Quick AND NOT PHOREPOC)
+         add_subdirectory(qmlscene)
+         add_subdirectory(qmltime)
+     endif()
+@@ -57,7 +57,7 @@ if(NOT (ANDROID OR WASM OR IOS OR VISIONOS OR rtems OR OHOS))
+         add_subdirectory(qmljs)
+     endif()
+ 
+-    if(TARGET Qt::Quick
++    if(TARGET Qt::Quick AND NOT PHOREPOC
+             AND TARGET Qt::Widgets
+             AND QT_FEATURE_checkbox
+             AND QT_FEATURE_combobox
+@@ -71,7 +71,7 @@ if(NOT (ANDROID OR WASM OR IOS OR VISIONOS OR rtems OR OHOS))
+         add_subdirectory(qmleasing)
+     endif()
+ 
+-    if(TARGET Qt::Quick AND QT_FEATURE_quick_vectorimage)
++    if(TARGET Qt::Quick AND QT_FEATURE_quick_vectorimage AND NOT PHOREPOC)
+         add_subdirectory(svgtoqml)
+     endif()
+ endif() # NOT (ANDROID OR WASM OR IOS OR rtems OR OHOS)

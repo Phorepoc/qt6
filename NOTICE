@@ -1,0 +1,26 @@
+Qt 6 for Phorepoc OS
+Copyright The Phorepoc Authors
+SPDX-License-Identifier: AGPL-3.0-only
+
+The port's own files are licensed under AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt), except these:
+
+- port/compat, port/cxxrt, port/include and port/defs, which become part of Qt's libraries and of programs that use them: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- port/toolchain/emutls_plugin.cc, a plug-in for GCC: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt)
+
+The Phorepoc Build Output Exception, version 1.0 (LICENSES/LicenseRef-Phorepoc-Build-Output-Exception-1.0.txt) applies to these tools: port/toolchain/p64ld.py and port/toolchain/rt.py. The code and the tables that they write into the files they produce are Runtime Material.
+
+patches/ contains changes to Qt 6.12.1 and passages of Qt's files around them. Qt is copyright The Qt Company Ltd. and other contributors. The patched files, and the new files the patches add (copyright The Phorepoc Authors), are under LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only, CMake files under BSD-3-Clause, src/3rdparty/masm/wtf/Platform.h under BSD-2-Clause; the files name their licences in their first lines. Phorepoc uses them under LGPL-3.0-only.
+
+Not part of this repository, fetched or read at build time, each under its own licence:
+
+- Qt 6.12.1, modules qtbase, qtsvg and qtdeclarative (https://code.qt.io): LGPL-3.0-only for the libraries. The tools moc, rcc, uic, qmltyperegistrar, qmlcachegen and qsb (qtshadertools) run on the PC only: GPL-3.0-only with the Qt GPL exception 1.0, which leaves what they generate free of the GPL.
+- Third-party code inside these Qt modules, listed in Qt's qt_attribution.json files. The larger parts: PCRE2 (BSD-3-Clause with an exception for binary packages), zlib (Zlib), double-conversion (BSD-3-Clause), TinyCBOR (MIT), FreeType (FTL, or GPL-2.0-only; used under the FTL), HarfBuzz (MIT), libpng (libpng-2.0), libjpeg-turbo (IJG and BSD-3-Clause), MD4C (MIT), libpsl's lookup (MIT), the JavaScriptCore macro assembler (BSD-2-Clause), Yoga (MIT).
+- libstdc++ of GCC 13.3.0 (https://gcc.gnu.org): GPL-3.0-or-later with the GCC Runtime Library Exception 3.1. It becomes phestdcxx.dll. The exception permits linking it into programs under any licence.
+- C files of Phorepoc/cxxrt (os/src/cxxrt/compat): AGPL-3.0-only with the Phorepoc Build Output Exception 1.0. They are linked into every image.
+- The start code of programs and libraries, and the POSIX headers of the pdk (tools/toolchain/openc_posix, AGPL-3.0-only with the Phorepoc Build Output Exception 1.0). They are compiled into every image.
+- OpenSSL 3.5: Apache-2.0. Inside the TLS plug-in.
+- Headers and link files of Phorepoc OS (https://github.com/Phorepoc/core): EPL-1.0 and EPL-2.0, and the licences named there.
+
+A package with binaries of this port has to carry the notices and licence texts of all these parts, and for Qt the texts of LGPL-3.0 and GPL-3.0 and the corresponding source or an offer of it. This repository contains no binaries.
+
+Qt is a trademark of The Qt Company Ltd. This port is not made or endorsed by The Qt Company.

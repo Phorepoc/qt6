@@ -1,0 +1,4887 @@
+diff --git a/cmake/QtPluginHelpers.cmake b/cmake/QtPluginHelpers.cmake
+index 0f872aa7..089eb6b7 100644
+--- a/cmake/QtPluginHelpers.cmake
++++ b/cmake/QtPluginHelpers.cmake
+@@ -151,6 +151,12 @@ function(qt_internal_add_plugin target)
+     # Whereas the Qt6 CMake target names are like the Qt5 CMake target names.
+     get_target_property(output_name ${target} OUTPUT_NAME)
+     set_property(TARGET "${target}" PROPERTY OUTPUT_NAME "${output_name}${QT_LIBINFIX}")
++    if(PHOREPOC)
++        # Libraries of all programs are in one directory, \sys\bin
++        set(phorepoc_plugin_type "${arg_PLUGIN_TYPE}${arg_TYPE}")
++        string(REGEX REPLACE "[^A-Za-z0-9]+" "_" phorepoc_plugin_type "${phorepoc_plugin_type}")
++        set_property(TARGET "${target}" PROPERTY OUTPUT_NAME "qt6_${phorepoc_plugin_type}_${output_name}${QT_LIBINFIX}")
++    endif()
+ 
+     # Add a custom target with the Qt5 qmake name for a more user friendly ninja experience.
+     if(arg_OUTPUT_NAME AND NOT TARGET "${output_name}")
+diff --git a/mkspecs/phorepoc-g++/qmake.conf b/mkspecs/phorepoc-g++/qmake.conf
+new file mode 100644
+index 00000000..618515cc
+--- /dev/null
++++ b/mkspecs/phorepoc-g++/qmake.conf
+@@ -0,0 +1,12 @@
++#
++# qmake configuration for phorepoc-g++ (64-bit Phorepoc OS). The build itself is CMake; this names the platform.
++#
++MAKEFILE_GENERATOR      = UNIX
++QMAKE_PLATFORM          = phorepoc
++CONFIG                 += incremental
++QMAKE_INCREMENTAL_STYLE = sublib
++
++include(../common/gcc-base-unix.conf)
++include(../common/g++-unix.conf)
++
++load(qt_config)
+diff --git a/mkspecs/phorepoc-g++/qplatformdefs.h b/mkspecs/phorepoc-g++/qplatformdefs.h
+new file mode 100644
+index 00000000..3f9589b9
+--- /dev/null
++++ b/mkspecs/phorepoc-g++/qplatformdefs.h
+@@ -0,0 +1,45 @@
++// Copyright (C) 2014 Klarälvdalens Datakonsult AB, a KDAB Group company, info@kdab.com, author Tobias Koenig <tobias.koenig@kdab.com>
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPLATFORMDEFS_H
++#define QPLATFORMDEFS_H
++
++// Get Qt defines/settings
++
++#include "qglobal.h"
++
++// Set any POSIX/XOPEN defines at the top of this file to turn on specific APIs
++
++#include <unistd.h>
++
++
++// We are hot - unistd.h should have turned on the specific APIs we requested
++
++#include <pthread.h>
++#include <dirent.h>
++#include <fcntl.h>
++#include <grp.h>
++#include <pwd.h>
++#include <signal.h>
++#include <dlfcn.h>
++
++#include <sys/types.h>
++#include <sys/ioctl.h>
++#include <sys/ipc.h>
++#include <sys/time.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <netinet/in.h>
++
++#include "../common/posix/qplatformdefs.h"
++
++#define QT_SOCKLEN_T        socklen_t
++
++#define QT_SNPRINTF         ::snprintf
++#define QT_VSNPRINTF        ::vsnprintf
++#undef QT_OPEN_LARGEFILE
++#define QT_OPEN_LARGEFILE   0
++
++#endif // QPLATFORMDEFS_H
+diff --git a/src/corelib/CMakeLists.txt b/src/corelib/CMakeLists.txt
+index bbcd79ac..25b00ff3 100644
+--- a/src/corelib/CMakeLists.txt
++++ b/src/corelib/CMakeLists.txt
+@@ -1300,7 +1300,7 @@ qt_internal_extend_target(Core CONDITION HAIKU AND NOT ANDROID
+ 
+ qt_internal_extend_target(Core
+     CONDITION UNIX AND NOT LINUX AND NOT APPLE AND NOT HAIKU AND NOT ANDROID AND NOT OHOS
+-        AND NOT VXWORKS
++        AND NOT VXWORKS AND NOT PHOREPOC
+     SOURCES
+         io/qstandardpaths_unix.cpp
+         io/qstorageinfo_unix.cpp
+@@ -1372,11 +1372,15 @@ qt_internal_extend_target(Core CONDITION QT_FEATURE_library AND APPLE
+         plugin/qlibrary_unix.cpp
+         plugin/qmachparser.cpp plugin/qmachparser_p.h
+ )
+-qt_internal_extend_target(Core CONDITION QT_FEATURE_library AND UNIX AND NOT APPLE
++qt_internal_extend_target(Core CONDITION QT_FEATURE_library AND UNIX AND NOT APPLE AND NOT PHOREPOC
+     SOURCES
+         plugin/qelfparser_p.cpp plugin/qelfparser_p.h
+         plugin/qlibrary_unix.cpp
+ )
++qt_internal_extend_target(Core CONDITION QT_FEATURE_library AND PHOREPOC
++    SOURCES
++        plugin/qlibrary_phorepoc.cpp
++)
+ 
+ qt_internal_extend_target(Core CONDITION QT_FEATURE_dlopen
+     LIBRARIES
+@@ -1431,6 +1435,13 @@ qt_internal_extend_target(Core CONDITION QT_FEATURE_sysv_sem
+         ipc/qsystemsemaphore_systemv.cpp
+ )
+ 
++qt_internal_extend_target(Core CONDITION PHOREPOC
++    SOURCES
++        io/qstandardpaths_phorepoc.cpp
++        kernel/qeventdispatcher_phorepoc.cpp kernel/qeventdispatcher_phorepoc_p.h
++        io/qstorageinfo_phorepoc.cpp
++)
++
+ qt_internal_extend_target(Core CONDITION VXWORKS
+     SOURCES
+         io/qstandardpaths_unix.cpp
+diff --git a/src/corelib/global/qlibraryinfo.cpp b/src/corelib/global/qlibraryinfo.cpp
+index 5945d5ee..7a501020 100644
+--- a/src/corelib/global/qlibraryinfo.cpp
++++ b/src/corelib/global/qlibraryinfo.cpp
+@@ -17,6 +17,9 @@
+ 
+ #include "private/qcoreapplication_p.h"
+ #include "private/qfilesystementry_p.h"
++#if defined(Q_OS_PHOREPOC) && !defined(QT_BOOTSTRAPPED)
++#  include <phq_native.h>
++#endif
+ #include "archdetect.cpp"
+ #include "qconfig.cpp"
+ 
+@@ -986,6 +989,17 @@ QStringList QLibraryInfoPrivate::appPaths(QLibraryInfo::LibraryPath location)
+ */
+ QStringList QLibraryInfoPrivate::qtPaths(QLibraryInfo::LibraryPath location)
+ {
++#if defined(Q_OS_PHOREPOC) && !defined(QT_BOOTSTRAPPED)
++    // Packages can be on any drive: C first, then those of cards, and the ROM (Z) last
++    const QString value = location == QLibraryInfo::PrefixPath ? QString() : u'/' + QLibraryInfoPrivate::locationInfo(location).defaultValue;
++    QStringList result;
++    const unsigned drives = phq_drives();
++    for (int d = 2; d < 26; ++d) {
++        if (drives & (1u << d))
++            result += QChar(u'A' + d) + ":/resource/qt6"_L1 + value;
++    }
++    return result;
++#endif
+     if (location == QLibraryInfo::PrefixPath)
+         return { QLibraryPrefixes::qtPrefix() };
+ 
+diff --git a/src/corelib/global/qsysinfo.cpp b/src/corelib/global/qsysinfo.cpp
+index 34c922f3..0fa0500c 100644
+--- a/src/corelib/global/qsysinfo.cpp
++++ b/src/corelib/global/qsysinfo.cpp
+@@ -804,6 +804,9 @@ QString QSysInfo::productType()
+ #elif defined(Q_OS_VXWORKS)
+     return QStringLiteral("vxworks");
+ 
++#elif defined(Q_OS_PHOREPOC)
++    return QStringLiteral("phorepoc");
++
+ #elif defined(USE_ETC_OS_RELEASE) // Q_OS_UNIX
+     QUnixOSVersion unixOsVersion;
+     findUnixOsVersion(unixOsVersion);
+@@ -931,6 +934,8 @@ QString QSysInfo::prettyProductName()
+     return result;
+ #elif defined(Q_OS_HAIKU)
+     return "Haiku "_L1 + productVersion();
++#elif defined(Q_OS_PHOREPOC)
++    return QStringLiteral("Phorepoc OS");
+ #elif defined(Q_OS_UNIX)
+ #  ifdef USE_ETC_OS_RELEASE
+     QUnixOSVersion unixOsVersion;
+diff --git a/src/corelib/global/qsystemdetection.h b/src/corelib/global/qsystemdetection.h
+index 16f84528..8ba564ba 100644
+--- a/src/corelib/global/qsystemdetection.h
++++ b/src/corelib/global/qsystemdetection.h
+@@ -38,6 +38,7 @@
+      BSD4     - Any BSD 4.4 system
+      UNIX     - Any UNIX BSD/SYSV system
+      ANDROID  - Android platform
++     PHOREPOC - Phorepoc OS (EKA2), over its POSIX libraries
+      HAIKU    - Haiku
+      WEBOS    - LG WebOS
+      WASM     - WebAssembly
+@@ -133,6 +134,8 @@
+ #  define Q_OS_VXWORKS
+ #elif defined(__HAIKU__)
+ #  define Q_OS_HAIKU
++#elif defined(__symbian__)
++#  define Q_OS_PHOREPOC
+ #elif defined(__MAKEDEPEND__)
+ #else
+ #  error "Qt has not been ported to this OS - see http://www.qt-project.org/"
+@@ -287,7 +290,7 @@
+ #endif
+ #endif
+ 
+-#if defined (__ELF__)
++#if defined (__ELF__) && !defined(Q_OS_PHOREPOC) // the images are made from ELF files, but are none
+ #  define Q_OF_ELF
+ #endif
+ #if defined (__MACH__) && defined (__APPLE__)
+diff --git a/src/corelib/global/qtenvironmentvariables.cpp b/src/corelib/global/qtenvironmentvariables.cpp
+index af615ca3..3d7cbdc0 100644
+--- a/src/corelib/global/qtenvironmentvariables.cpp
++++ b/src/corelib/global/qtenvironmentvariables.cpp
+@@ -325,6 +325,11 @@ bool qunsetenv(const char *varName)
+ #if defined(Q_CC_MSVC)
+     const auto locker = qt_scoped_lock(environmentMutex);
+     return _putenv_s(varName, "") == 0;
++#elif defined(Q_OS_PHOREPOC)
++    // the C library's unsetenv() returns nothing
++    const auto locker = qt_scoped_lock(environmentMutex);
++    unsetenv(varName);
++    return ::getenv(varName) == nullptr;
+ #elif (defined(_POSIX_VERSION) && (_POSIX_VERSION-0) >= 200112L) || defined(Q_OS_BSD4) || defined(Q_OS_HAIKU)
+     // POSIX.1-2001, BSD and Haiku have unsetenv
+     const auto locker = qt_scoped_lock(environmentMutex);
+diff --git a/src/corelib/io/qdir.cpp b/src/corelib/io/qdir.cpp
+index b19afe03..9c891d5b 100644
+--- a/src/corelib/io/qdir.cpp
++++ b/src/corelib/io/qdir.cpp
+@@ -39,7 +39,7 @@ QT_BEGIN_NAMESPACE
+ 
+ using namespace Qt::StringLiterals;
+ 
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+ static QString driveSpec(const QString &path)
+ {
+     if (path.size() < 2)
+@@ -57,7 +57,7 @@ static QString driveSpec(const QString &path)
+ static qsizetype rootLength(QStringView name, QDirPrivate::PathNormalizations flags)
+ {
+     constexpr bool UseWindowsRules = false // So we don't #include <QOperatingSystemVersion>
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+             || true
+ #endif
+             ;
+@@ -67,11 +67,13 @@ static qsizetype rootLength(QStringView name, QDirPrivate::PathNormalizations fl
+     if constexpr (UseWindowsRules) {
+         // Handle possible UNC paths which start with double slash
+         bool urlMode = flags.testAnyFlags(QDirPrivate::UrlNormalizationMode);
++#if !defined(Q_OS_PHOREPOC)
+         if (firstChar == u'/' && secondChar == u'/' && !urlMode) {
+             // Server name '//server/path' is part of the prefix.
+             const qsizetype nextSlash = name.indexOf(u'/', 2);
+             return nextSlash >= 0 ? nextSlash + 1 : len;
+         }
++#endif
+ 
+         // Handle a possible drive letter
+         qsizetype driveLength = 2;
+@@ -165,7 +167,7 @@ inline void QDirPrivate::setPath(const QString &path)
+     QString p = QDir::fromNativeSeparators(path);
+     if (p.endsWith(u'/')
+             && p.size() > 1
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+         && (!(p.length() == 3 && p.at(1).unicode() == ':' && p.at(0).isLetter()))
+ #endif
+     ) {
+@@ -963,7 +965,7 @@ QString QDir::relativeFilePath(const QString &fileName) const
+     if (isRelativePath(file) || isRelativePath(dir))
+         return file;
+ 
+-#ifdef Q_OS_WIN
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     QString dirDrive = driveSpec(dir);
+     QString fileDrive = driveSpec(file);
+ 
+@@ -995,7 +997,7 @@ QString QDir::relativeFilePath(const QString &fileName) const
+ 
+     const auto eq = [](QStringView lhs, QStringView rhs) {
+         return
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+            lhs.compare(rhs, Qt::CaseInsensitive) == 0;
+ #else
+            lhs == rhs;
+@@ -1043,7 +1045,7 @@ QString QDir::relativeFilePath(const QString &fileName) const
+ */
+ QString QDir::toNativeSeparators(const QString &pathName)
+ {
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     qsizetype i = pathName.indexOf(u'/');
+     if (i != -1) {
+         QString n(pathName);
+@@ -1078,6 +1080,8 @@ QString QDir::fromNativeSeparators(const QString &pathName)
+ {
+ #if defined(Q_OS_WIN)
+     return QFileSystemEntry::removeUncOrLongPathPrefix(pathName).replace(u'\\', u'/');
++#elif defined(Q_OS_PHOREPOC)
++    return QString(pathName).replace(u'\\', u'/');
+ #else
+     return pathName;
+ #endif
+@@ -2540,7 +2544,7 @@ static bool qt_cleanPath(QString *path)
+ 
+     // Strip away last slash except for root directories
+     if (ret.size() > 1 && ret.endsWith(u'/')) {
+-#if defined (Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+         if (!(ret.length() == 3 && ret.at(1) == u':'))
+ #endif
+             ret.chop(1);
+diff --git a/src/corelib/io/qfilesystemengine_unix.cpp b/src/corelib/io/qfilesystemengine_unix.cpp
+index a812e36d..0e714c90 100644
+--- a/src/corelib/io/qfilesystemengine_unix.cpp
++++ b/src/corelib/io/qfilesystemengine_unix.cpp
+@@ -101,7 +101,10 @@ static QByteArray &removeTrailingSlashes(QByteArray &path)
+ }
+ 
+ enum {
+-#if defined(Q_OS_ANDROID) || defined(Q_OS_HARMONY)
++#if defined(Q_OS_PHOREPOC)
++    // no hard links in the file systems: the C library's link() writes a small file that names the other one
++    SupportsHardlinking = false
++#elif defined(Q_OS_ANDROID) || defined(Q_OS_HARMONY)
+     // On Android/OHOS, the link(2) system call has been observed to always fail
+     // with EACCES, regardless of whether there are permission problems or not.
+     SupportsHardlinking = false
+@@ -1910,6 +1913,10 @@ bool QFileSystemEngine::setFileTime(int fd, const QDateTime &newDate, QFile::Fil
+ QString QFileSystemEngine::homePath()
+ {
+     QString home = qEnvironmentVariable("HOME");
++#if defined(Q_OS_PHOREPOC)
++    if (home.isEmpty())
++        home = u"C:/Data"_s; // what the file manager shows as the user's files
++#endif
+     if (home.isEmpty())
+         home = rootPath();
+     return QDir::cleanPath(home);
+@@ -1917,7 +1924,11 @@ QString QFileSystemEngine::homePath()
+ 
+ QString QFileSystemEngine::rootPath()
+ {
++#if defined(Q_OS_PHOREPOC)
++    return u"C:/"_s;
++#else
+     return u"/"_s;
++#endif
+ }
+ 
+ static constexpr QLatin1StringView nativeTempPath() noexcept
+@@ -1940,6 +1951,14 @@ QString QFileSystemEngine::tempPath()
+ #  if defined(Q_OS_DARWIN) && !defined(QT_BOOTSTRAPPED)
+     if (NSString *nsPath; temp.isEmpty() && (nsPath = NSTemporaryDirectory()))
+         temp = QString::fromCFString((CFStringRef)nsPath);
++#  endif
++#  if defined(Q_OS_PHOREPOC)
++    // the C library sets it to tmp in the private directory of the process, but does not make it
++    if (temp.isEmpty())
++        return u"C:/system/temp"_s;
++    temp = QDir::fromNativeSeparators(temp);
++    static const int made = ::mkdir(QFile::encodeName(temp).constData(), 0700);
++    Q_UNUSED(made); // EEXIST is the normal case; any other error shows at the first use
+ #  endif
+     if (temp.isEmpty())
+         return nativeTempPath();
+diff --git a/src/corelib/io/qfilesystementry.cpp b/src/corelib/io/qfilesystementry.cpp
+index 39579127..beeea33c 100644
+--- a/src/corelib/io/qfilesystementry.cpp
++++ b/src/corelib/io/qfilesystementry.cpp
+@@ -128,6 +128,8 @@ void QFileSystemEntry::resolveNativeFilePath() const
+         if (isRelative())
+             filePath = fixIfRelativeUncPath(m_filePath);
+         m_nativeFilePath = QFSFileEnginePrivate::longFileName(QDir::toNativeSeparators(filePath));
++#elif defined(Q_OS_PHOREPOC)
++        m_nativeFilePath = QFile::encodeName(m_filePath); // for the C library, which takes '/'
+ #else
+         m_nativeFilePath = QFile::encodeName(QDir::toNativeSeparators(m_filePath));
+ #endif
+@@ -137,7 +139,7 @@ void QFileSystemEntry::resolveNativeFilePath() const
+ QString QFileSystemEntry::fileName() const
+ {
+     findLastSeparator();
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     if (m_lastSeparator == -1 && m_filePath.length() >= 2 && m_filePath.at(1) == u':')
+         return m_filePath.mid(2);
+ #endif
+@@ -148,7 +150,7 @@ QString QFileSystemEntry::path() const
+ {
+     findLastSeparator();
+     if (m_lastSeparator == -1) {
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+         if (m_filePath.length() >= 2 && m_filePath.at(1) == u':')
+             return m_filePath.left(2);
+ #endif
+@@ -156,7 +158,7 @@ QString QFileSystemEntry::path() const
+     }
+     if (m_lastSeparator == 0)
+         return QString(u'/');
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     if (m_lastSeparator == 2 && m_filePath.at(1) == u':')
+         return m_filePath.left(m_lastSeparator + 1);
+ #endif
+@@ -172,7 +174,7 @@ QString QFileSystemEntry::baseName() const
+         if (m_lastSeparator != -1) // avoid off by one
+             length--;
+     }
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     if (m_lastSeparator == -1 && m_filePath.length() >= 2 && m_filePath.at(1) == u':')
+         return m_filePath.mid(2, length - 2);
+ #endif
+@@ -188,7 +190,7 @@ QString QFileSystemEntry::completeBaseName() const
+         if (m_lastSeparator != -1) // avoid off by one
+             length--;
+     }
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     if (m_lastSeparator == -1 && m_filePath.length() >= 2 && m_filePath.at(1) == u':')
+         return m_filePath.mid(2, length - 2);
+ #endif
+@@ -243,11 +245,16 @@ bool QFileSystemEntry::isRelative() const
+ bool QFileSystemEntry::isAbsolute() const
+ {
+     resolveFilePath();
++#if defined(Q_OS_PHOREPOC)
++    // "C:/dir"; the C library also takes "/c/dir"
++    if (m_filePath.size() >= 3 && m_filePath.at(1) == u':' && m_filePath.at(2) == u'/' && m_filePath.at(0).isLetter())
++        return true;
++#endif
+     return (!m_filePath.isEmpty() && (m_filePath.at(0).unicode() == '/'));
+ }
+ #endif
+ 
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+ bool QFileSystemEntry::isDriveRoot() const
+ {
+     resolveFilePath();
+@@ -261,6 +268,9 @@ bool QFileSystemEntry::isDriveRootPath(const QString &path)
+            && path.at(2) == u'/');
+ }
+ 
++#endif // Q_OS_WIN || Q_OS_PHOREPOC
++
++#if defined(Q_OS_WIN)
+ QString QFileSystemEntry::removeUncOrLongPathPrefix(QString path)
+ {
+     constexpr qsizetype minPrefixSize = 4;
+@@ -293,8 +303,10 @@ QString QFileSystemEntry::removeUncOrLongPathPrefix(QString path)
+ bool QFileSystemEntry::isRootPath(const QString &path)
+ {
+     if (path == "/"_L1
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+             || isDriveRootPath(path)
++#endif
++#if defined(Q_OS_WIN)
+             || isUncRoot(path)
+ #endif
+             )
+diff --git a/src/corelib/io/qfilesystementry_p.h b/src/corelib/io/qfilesystementry_p.h
+index 615645ae..39606070 100644
+--- a/src/corelib/io/qfilesystementry_p.h
++++ b/src/corelib/io/qfilesystementry_p.h
+@@ -53,9 +53,11 @@ public:
+     Q_AUTOTEST_EXPORT bool isRelative() const;
+     Q_AUTOTEST_EXPORT bool isClean() const;
+ 
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     Q_AUTOTEST_EXPORT bool isDriveRoot() const;
+     static bool isDriveRootPath(const QString &path);
++#endif
++#if defined(Q_OS_WIN)
+     static QString removeUncOrLongPathPrefix(QString path);
+ #endif
+     Q_AUTOTEST_EXPORT bool isRoot() const;
+diff --git a/src/corelib/io/qfsfileengine_unix.cpp b/src/corelib/io/qfsfileengine_unix.cpp
+index 0f292998..eddcac92 100644
+--- a/src/corelib/io/qfsfileengine_unix.cpp
++++ b/src/corelib/io/qfsfileengine_unix.cpp
+@@ -26,6 +26,10 @@
+ # include <private/qcore_mac_p.h>
+ #endif
+ 
++#if defined(Q_OS_PHOREPOC)
++#  include <phq_native.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+ 
+ static inline QString msgOpenDirectory()
+@@ -272,6 +276,13 @@ QString QFSFileEngine::currentPath(const QString &)
+ QFileInfoList QFSFileEngine::drives()
+ {
+     QFileInfoList ret;
++#if defined(Q_OS_PHOREPOC)
++    const unsigned drives = phq_drives();
++    for (int i = 0; i < 26; ++i)
++        if (drives & (1u << i))
++            ret.append(QFileInfo(QChar(u'A' + i) + QStringLiteral(":/")));
++    return ret;
++#endif
+     ret.append(QFileInfo(QFileSystemEngine::rootPath()));
+     return ret;
+ }
+diff --git a/src/corelib/io/qlockfile_unix.cpp b/src/corelib/io/qlockfile_unix.cpp
+index 83af009f..ccf8d5c0 100644
+--- a/src/corelib/io/qlockfile_unix.cpp
++++ b/src/corelib/io/qlockfile_unix.cpp
+@@ -21,7 +21,7 @@
+ #include <sys/file.h>  // flock
+ #endif
+ 
+-#if defined(Q_OS_RTEMS)
++#if defined(Q_OS_RTEMS) || defined(Q_OS_PHOREPOC) // (the C library of the latter declares it only)
+ // flock() does not work in these OSes and produce warnings when we try to use
+ #  undef LOCK_EX
+ #  undef LOCK_NB
+@@ -47,6 +47,11 @@
+ # endif
+ #endif
+ 
++#if defined(Q_OS_PHOREPOC)
++#  include <qdir.h>
++#  include <phq_native.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+ 
+ using namespace Qt::StringLiterals;
+@@ -192,10 +197,16 @@ static NativeLocking setNativeLocks(int fd)
+ 
+ static bool releaseLockFile(int fileHandle, const QByteArray &fileName)
+ {
++#if defined(Q_OS_PHOREPOC)
++    // the file server deletes no open file
++    qt_safe_close(fileHandle);
++    fileHandle = -1;
++#endif
+     // first we try to unlink the file while it's locked
+     int ret = unlink(fileName);
+     int savedErrno = ret == 0 ? 0 : errno;
+-    qt_safe_close(fileHandle);
++    if (fileHandle != -1)
++        qt_safe_close(fileHandle);
+ 
+     switch (savedErrno) {
+         // we have observed on some systems we can't unlink a file with an
+@@ -295,8 +306,13 @@ bool QLockFilePrivate::removeStaleLock()
+ 
+ bool QLockFilePrivate::isProcessRunning(qint64 pid, const QString &appname)
+ {
++#if defined(Q_OS_PHOREPOC)
++    if (!phq_process_running(pid))
++        return false;
++#else
+     if (::kill(pid_t(pid), 0) == -1 && errno == ESRCH)
+         return false; // PID doesn't exist anymore
++#endif
+ 
+     const QString processName = processNameByPid(pid);
+     if (!processName.isEmpty()) {
+@@ -312,7 +328,11 @@ bool QLockFilePrivate::isProcessRunning(qint64 pid, const QString &appname)
+ 
+ QString QLockFilePrivate::processNameByPid(qint64 pid)
+ {
+-#if defined(Q_OS_MACOS)
++#if defined(Q_OS_PHOREPOC)
++    unsigned short name[256];
++    const int len = phq_process_name(pid, name, 256);
++    return len > 0 ? QFileInfo(QDir::fromNativeSeparators(QString::fromUtf16(reinterpret_cast<const char16_t *>(name), len))).fileName() : QString();
++#elif defined(Q_OS_MACOS)
+     char name[1024];
+     proc_name(pid, name, sizeof(name) / sizeof(char));
+     return QFile::decodeName(name);
+diff --git a/src/corelib/io/qstandardpaths_phorepoc.cpp b/src/corelib/io/qstandardpaths_phorepoc.cpp
+new file mode 100644
+index 00000000..d76f4a83
+--- /dev/null
++++ b/src/corelib/io/qstandardpaths_phorepoc.cpp
+@@ -0,0 +1,100 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:significant reason:default
++
++// Data caging decides the places: an application may write its own directory, C:\private\<secure id>, and the shared C:\Data. No other
++// application can read the first one, so the Generic* locations (shared by all applications of the user) are in C:\Data.
++
++#include "qstandardpaths.h"
++
++#ifndef QT_NO_STANDARDPATHS
++
++#include <qdir.h>
++#include <qfileinfo.h>
++
++#include <phq_native.h>
++
++QT_BEGIN_NAMESPACE
++
++using namespace Qt::StringLiterals;
++
++static QString privateDirectory()
++{
++    return "C:/private/"_L1 + QString::number(phq_secure_id(), 16).rightJustified(8, u'0');
++}
++
++QString QStandardPaths::writableLocation(StandardLocation type)
++{
++    const QLatin1StringView test = isTestModeEnabled() ? "/qttest"_L1 : ""_L1;
++    switch (type) {
++    case HomeLocation:
++        return QDir::homePath();
++    case TempLocation:
++        return QDir::tempPath();
++    case DesktopLocation:
++    case DocumentsLocation:
++    case PublicShareLocation:
++        return u"C:/Data/Documents"_s;
++    case TemplatesLocation:
++        return u"C:/Data/Templates"_s;
++    case MusicLocation:
++        return u"C:/Data/Sounds"_s;
++    case MoviesLocation:
++        return u"C:/Data/Videos"_s;
++    case PicturesLocation:
++        return u"C:/Data/Images"_s;
++    case DownloadLocation:
++        return u"C:/Data/Downloads"_s;
++    case AppDataLocation:
++    case AppLocalDataLocation:
++        return privateDirectory() + test + "/data"_L1;
++    case ConfigLocation:
++    case AppConfigLocation:
++        return privateDirectory() + test + "/config"_L1;
++    case CacheLocation:
++        return privateDirectory() + test + "/cache"_L1;
++    case StateLocation:
++        return privateDirectory() + test + "/state"_L1;
++    case RuntimeLocation:
++        return privateDirectory() + test + "/run"_L1;
++    case GenericDataLocation:
++        return "C:/Data/.local/share"_L1 + test;
++    case GenericConfigLocation:
++        return "C:/Data/.config"_L1 + test;
++    case GenericCacheLocation:
++        return "C:/Data/.cache"_L1 + test;
++    case GenericStateLocation:
++        return "C:/Data/.local/state"_L1 + test;
++    case FontsLocation:         // an installer's place; an application cannot write it
++    case ApplicationsLocation:
++        break;
++    }
++    return QString();
++}
++
++QStringList QStandardPaths::standardLocations(StandardLocation type)
++{
++    QStringList dirs;
++    switch (type) {
++    case FontsLocation:
++        return { u"C:/resource/fonts"_s, u"Z:/resource/fonts"_s };
++    case ApplicationsLocation:
++        return { u"C:/sys/bin"_s, u"Z:/sys/bin"_s };
++    case AppDataLocation:
++    case AppLocalDataLocation: {
++        // read-only data that the package of the application installs
++        const QString name = QFileInfo(phq::programPath()).completeBaseName();
++        dirs = { "C:/resource/"_L1 + name, "Z:/resource/"_L1 + name };
++        break;
++    }
++    default:
++        break;
++    }
++    if (const QString own = writableLocation(type); !own.isEmpty())
++        dirs.prepend(own);
++    return dirs;
++}
++
++QT_END_NAMESPACE
++
++#endif // QT_NO_STANDARDPATHS
+diff --git a/src/corelib/io/qstorageinfo_phorepoc.cpp b/src/corelib/io/qstorageinfo_phorepoc.cpp
+new file mode 100644
+index 00000000..bd53b95c
+--- /dev/null
++++ b/src/corelib/io/qstorageinfo_phorepoc.cpp
+@@ -0,0 +1,71 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:insignificant reason:default
++
++// A volume is a drive of the file server; its root is "C:/".
++
++#include "qstorageinfo_p.h"
++
++#include <QtCore/qdir.h>
++#include <QtCore/qfileinfo.h>
++
++#include <phq_native.h>
++
++QT_BEGIN_NAMESPACE
++
++static int driveOf(const QString &path)
++{
++    const QString abs = QFileInfo(path).absoluteFilePath();
++    QChar letter;
++    if (abs.size() >= 2 && abs.at(1) == u':')
++        letter = abs.at(0);                                     // C:/...
++    else if (abs.size() >= 2 && abs.at(0) == u'/' && (abs.size() == 2 || abs.at(2) == u'/'))
++        letter = abs.at(1);                                     // the C library's /c/...
++    else
++        letter = u'C';
++    const int drive = letter.toUpper().unicode() - u'A';
++    return drive >= 0 && drive < 26 ? drive : -1;
++}
++
++void QStorageInfoPrivate::initRootPath()
++{
++    const int drive = driveOf(rootPath);
++    rootPath = drive < 0 ? QString() : QString(QChar(u'A' + drive)) + QStringLiteral(":/");
++}
++
++void QStorageInfoPrivate::retrieveVolumeInfo()
++{
++    phq_volume v = {};
++    valid = !rootPath.isEmpty();
++    ready = valid && phq_volume_info(rootPath.at(0).unicode() - u'A', &v) == 0;
++    if (!ready)
++        return;                                                 // no such drive, or no medium in it
++    device = QByteArray(1, char(rootPath.at(0).toLatin1())) + ':';
++    name = QString::fromLatin1(v.iName);
++    fileSystemType = QByteArray(v.iFileSystem);
++    bytesTotal = qint64(v.iSize);
++    bytesFree = bytesAvailable = qint64(v.iFree);
++    readOnly = v.iReadOnly;
++}
++
++void QStorageInfoPrivate::doStat()
++{
++    initRootPath();
++    retrieveVolumeInfo();
++}
++
++QList<QStorageInfo> QStorageInfoPrivate::mountedVolumes()
++{
++    QList<QStorageInfo> volumes;
++    const unsigned drives = phq_drives();
++    for (int i = 0; i < 26; ++i) {
++        if (!(drives & (1u << i)))
++            continue;
++        QStorageInfo info(QString(QChar(u'A' + i)) + QStringLiteral(":/"));
++        if (info.isReady())
++            volumes.append(info);
++    }
++    return volumes;
++}
++
++QT_END_NAMESPACE
+diff --git a/src/corelib/io/qurl.cpp b/src/corelib/io/qurl.cpp
+index 65e02349..957ae532 100644
+--- a/src/corelib/io/qurl.cpp
++++ b/src/corelib/io/qurl.cpp
+@@ -1565,7 +1565,7 @@ QString QUrlPrivate::toLocalFile(QUrl::FormattingOptions options) const
+         tmp += ourPath;
+     } else {
+         tmp = ourPath;
+-#ifdef Q_OS_WIN
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+         // magic for drives on windows
+         if (ourPath.length() > 2 && ourPath.at(0) == u'/' && ourPath.at(2) == u':')
+             tmp.remove(0, 1);
+@@ -3318,7 +3318,7 @@ bool QUrl::isDetached() const
+ 
+ static QString fromNativeSeparators(const QString &pathName)
+ {
+-#if defined(Q_OS_WIN)
++#if defined(Q_OS_WIN) || defined(Q_OS_PHOREPOC)
+     QString result(pathName);
+     const QChar nativeSeparator = u'\\';
+     auto i = result.indexOf(nativeSeparator);
+diff --git a/src/corelib/kernel/qcoreapplication.cpp b/src/corelib/kernel/qcoreapplication.cpp
+index 52bcb6cb..5e956385 100644
+--- a/src/corelib/kernel/qcoreapplication.cpp
++++ b/src/corelib/kernel/qcoreapplication.cpp
+@@ -125,6 +125,10 @@
+ #  include <qt_windows.h>
+ #endif
+ 
++#if defined(Q_OS_PHOREPOC)
++#  include <phq_native.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+ 
+ using namespace Qt::StringLiterals;
+@@ -191,6 +195,9 @@ QString QCoreApplicationPrivate::appName() const
+     QString applicationName;
+ #ifdef Q_OS_DARWIN
+     applicationName = infoDictionaryStringProperty(QStringLiteral("CFBundleName"));
++#endif
++#if defined(Q_OS_PHOREPOC) && !defined(QT_BOOTSTRAPPED)
++    applicationName = QFileInfo(phq::programPath()).completeBaseName(); // argv[0] has a drive, backslashes and .exe
+ #endif
+     if (applicationName.isEmpty() && argv[0]) {
+         char *p = strrchr(argv[0], '/');
+@@ -583,6 +590,8 @@ void QCoreApplicationPrivate::initLocale()
+ #  elif defined(Q_OS_ANDROID) && __ANDROID_API__ < __ANDROID_API_O__
+     // Android 6 still lacks nl_langinfo(), so we can't check.
+     // FIXME: Shouldn't we still setlocale("UTF-8")?
++#  elif defined(Q_OS_PHOREPOC)
++    // the C library's names of files are UTF-8 in every locale, but its nl_langinfo() says US-ASCII
+ #  elif defined(Q_OS_VXWORKS)
+     // VxWorks has no nl_langinfo, so we can't check.
+ #  else
+@@ -2424,6 +2433,8 @@ static QString qAppFileName()
+ #  if defined(Q_OS_ANDROID) || defined(Q_OS_HARMONY)
+     // the actual process on Android is the Java VM, so this doesn't help us
+     return QString();
++#  elif defined(Q_OS_PHOREPOC)
++    return phq::programPath();
+ #  elif defined(Q_OS_LINUX)
+     // this includes the Embedded Android builds
+     return QFile::decodeName(qt_readlink("/proc/self/exe"));
+diff --git a/src/corelib/kernel/qeventdispatcher_phorepoc.cpp b/src/corelib/kernel/qeventdispatcher_phorepoc.cpp
+new file mode 100644
+index 00000000..b21ebbda
+--- /dev/null
++++ b/src/corelib/kernel/qeventdispatcher_phorepoc.cpp
+@@ -0,0 +1,244 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:significant reason:default
++
++#include "qeventdispatcher_phorepoc_p.h"
++
++#include <qcoreapplication.h>
++#include <qsocketnotifier.h>
++#include <private/qcore_unix_p.h>
++#include <private/qcoreapplication_p.h>
++#include <private/qthread_p.h>
++
++#include <condition_variable>
++#include <mutex>
++#include <optional>
++#include <thread>
++
++#include <phq_native.h>
++
++QT_BEGIN_NAMESPACE
++
++using namespace std::chrono;
++using namespace std::chrono_literals;
++
++// The C library's descriptors complete no request of a thread's own (its aselect() starts a thread for each call and kills it to cancel).
++// One thread per dispatcher that has notifiers polls them; it only wakes the loop, which then asks for the state itself.
++class QPhorepocDescriptorWatcher
++{
++public:
++    explicit QPhorepocDescriptorWatcher(phq_loop *loop) : loop(loop)
++    {
++        if (qt_safe_pipe(control, O_NONBLOCK) == -1)
++            qErrnoWarning("QEventDispatcherPhorepoc: no pipe for the socket notifiers");
++        else
++            thread = std::thread([this] { run(); });
++    }
++    ~QPhorepocDescriptorWatcher()
++    {
++        if (thread.joinable()) {
++            {
++                std::lock_guard guard(mutex);
++                stop = true;
++            }
++            interrupt();
++            thread.join();
++        }
++        for (int fd : control)
++            if (fd != -1)
++                qt_safe_close(fd);
++    }
++    // before the loop waits: wake it when one of these is ready
++    void arm(const QList<pollfd> &fds)
++    {
++        {
++            std::lock_guard guard(mutex);
++            if (armed && same(fds))
++                return;
++            wanted = fds;
++            armed = true;
++        }
++        interrupt();
++    }
++
++private:
++    bool same(const QList<pollfd> &fds) const
++    {
++        return std::equal(fds.begin(), fds.end(), wanted.begin(), wanted.end(),
++                          [](const pollfd &a, const pollfd &b) { return a.fd == b.fd && a.events == b.events; });
++    }
++    void interrupt()
++    {
++        const char c = 0;
++        qt_safe_write(control[1], &c, 1);
++        changed.notify_one();
++    }
++    void run()
++    {
++        phq_thread_name("QSocketNotifiers");
++        QList<pollfd> fds;
++        for (;;) {
++            {
++                std::unique_lock guard(mutex);
++                changed.wait(guard, [this] { return stop || armed; });
++                if (stop)
++                    return;
++                fds = wanted;
++            }
++            fds.append(qt_make_pollfd(control[0], POLLIN));
++            const int n = qt_safe_poll(fds.data(), fds.size(), QDeadlineTimer(QDeadlineTimer::Forever));
++            if (n > 0 && fds.constLast().revents) {
++                char c[16];
++                while (::read(control[0], c, sizeof c) > 0) {}
++                continue;                       // another set, or the end
++            }
++            if (n == 0)
++                continue;
++            {
++                std::lock_guard guard(mutex);   // (an error too: the loop's own poll reports it)
++                armed = false;
++            }
++            phq_loop_wake(loop);
++        }
++    }
++
++    phq_loop *loop;
++    int control[2] = { -1, -1 };
++    std::mutex mutex;
++    std::condition_variable changed;
++    QList<pollfd> wanted;
++    bool armed = false;
++    bool stop = false;
++    std::thread thread;
++};
++
++class QEventDispatcherPhorepocPrivate : public QEventDispatcherUNIXPrivate
++{
++    Q_DECLARE_PUBLIC(QEventDispatcherPhorepoc)
++public:
++    QEventDispatcherPhorepocPrivate() : loop(phq_loop_new())
++    {
++        if (Q_UNLIKELY(!loop))
++            qFatal("QEventDispatcherPhorepoc: no memory for the active objects of the event loop");
++        phq_loop_serve_nested(loop, serveNested, this);
++    }
++    ~QEventDispatcherPhorepocPrivate()
++    {
++        watcher.reset();
++        phq_loop_delete(loop);
++    }
++
++    // Native code of this thread waits in a loop of its own (a dialog of the system): events, timers and notifiers that are due now
++    static void serveNested(void *arg)
++    {
++        auto *d = static_cast<QEventDispatcherPhorepocPrivate *>(arg);
++        const bool outer = std::exchange(d->inNativeLoop, true);
++        d->q_func()->processEvents(QEventLoop::AllEvents);      // virtual: QtGui's adds the window system events
++        d->inNativeLoop = outer;
++        d->armForNativeLoop();
++    }
++    long long nextTimer()                 // microseconds; -1 = there is none
++    {
++        const std::optional<nanoseconds> next = timerList.timerWait();
++        return next ? qMax<long long>(0, ceil<microseconds>(*next).count()) : -1;
++    }
++    void armForNativeLoop()
++    {
++        phq_loop_arm(loop, nextTimer());
++        if (!socketNotifiers.isEmpty())
++            watch();
++    }
++    void watch()
++    {
++        QList<pollfd> fds;
++        fds.reserve(socketNotifiers.size() + 1);
++        for (auto it = socketNotifiers.cbegin(); it != socketNotifiers.cend(); ++it)
++            fds.append(qt_make_pollfd(it.key(), it.value().events()));
++        if (!watcher)
++            watcher = std::make_unique<QPhorepocDescriptorWatcher>(loop);
++        watcher->arm(fds);
++    }
++
++    phq_loop *loop;
++    std::unique_ptr<QPhorepocDescriptorWatcher> watcher;
++    bool inNativeLoop = false;
++};
++
++QEventDispatcherPhorepoc::QEventDispatcherPhorepoc(QObject *parent)
++    : QEventDispatcherUNIX(*new QEventDispatcherPhorepocPrivate, parent)
++{
++}
++
++QEventDispatcherPhorepoc::~QEventDispatcherPhorepoc()
++    = default;
++
++bool QEventDispatcherPhorepoc::processEvents(QEventLoop::ProcessEventsFlags flags)
++{
++    Q_D(QEventDispatcherPhorepoc);
++    if (!d->inNativeLoop)                       // (there the interrupt is for the loop around the native one)
++        d->interrupt.storeRelaxed(0);
++    d->wakeUpCalledDuringProcessEvents.storeRelaxed(0);
++    emit awake();
++
++    auto threadData = d->threadData.loadRelaxed();
++    QCoreApplicationPrivate::sendPostedEvents(nullptr, 0, threadData);
++
++    const bool includeTimers = !(flags & QEventLoop::X11ExcludeTimers);
++    const bool includeNotifiers = !(flags & QEventLoop::ExcludeSocketNotifiers) && !d->socketNotifiers.isEmpty();
++    const bool canWait = !d->inNativeLoop && threadData->canWaitLocked() && !d->interrupt.loadRelaxed() && (flags & QEventLoop::WaitForMoreEvents);
++    if (canWait)
++        emit aboutToBlock();
++    if (d->interrupt.loadRelaxed() && !d->inNativeLoop)
++        return false;
++
++    d->pollfds.clear();
++    int nevents = 0;
++    long long timeOut = 0;                      // microseconds; -1 = for ever
++    if (includeNotifiers) {
++        for (auto it = d->socketNotifiers.cbegin(); it != d->socketNotifiers.cend(); ++it)
++            d->pollfds.append(qt_make_pollfd(it.key(), it.value().events()));
++    }
++    if (canWait) {
++        timeOut = includeTimers ? d->nextTimer() : -1;
++        if (includeNotifiers && timeOut != 0)
++            d->watch();
++    }
++    const int woken = d->inNativeLoop ? 0 : phq_loop_wait(d->loop, timeOut);
++    if (woken & PHQ_LOOP_NATIVE)
++        ++nevents;                              // an active object of native code has run
++
++    if (includeNotifiers) {
++        const int n = qt_safe_poll(d->pollfds.data(), d->pollfds.size(), QDeadlineTimer());
++        if (n < 0)
++            qErrnoWarning("QEventDispatcherPhorepoc: poll");
++        else if (n > 0)
++            nevents += d->activateSocketNotifiers();
++    }
++    if (includeTimers)
++        nevents += d->activateTimers();
++
++    if (d->wakeUpCalledDuringProcessEvents.loadRelaxed())
++        phq_loop_wake(d->loop);
++    if (!d->inNativeLoop && !d->timerList.isEmpty())
++        phq_loop_arm(d->loop, d->nextTimer());  // native code that waits in the next event handler needs it; the next wait finds it armed
++    return nevents > 0 || (woken & PHQ_LOOP_WOKEN);
++}
++
++void QEventDispatcherPhorepoc::registerTimer(Qt::TimerId timerId, Duration interval, Qt::TimerType timerType, QObject *object)
++{
++    QEventDispatcherUNIX::registerTimer(timerId, interval, timerType, object);
++    Q_D(QEventDispatcherPhorepoc);
++    if (interval > 0ns)
++        phq_loop_arm(d->loop, d->nextTimer());
++}
++
++void QEventDispatcherPhorepoc::wakeUp()
++{
++    Q_D(QEventDispatcherPhorepoc);
++    d->wakeUpCalledDuringProcessEvents.storeRelaxed(1);
++    phq_loop_wake(d->loop);
++}
++
++QT_END_NAMESPACE
++
++#include "moc_qeventdispatcher_phorepoc_p.cpp"
+diff --git a/src/corelib/kernel/qeventdispatcher_phorepoc_p.h b/src/corelib/kernel/qeventdispatcher_phorepoc_p.h
+new file mode 100644
+index 00000000..09a9b94a
+--- /dev/null
++++ b/src/corelib/kernel/qeventdispatcher_phorepoc_p.h
+@@ -0,0 +1,42 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:significant reason:default
++
++#ifndef QEVENTDISPATCHER_PHOREPOC_P_H
++#define QEVENTDISPATCHER_PHOREPOC_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API.  It exists purely as an
++// implementation detail.  This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include <QtCore/private/qeventdispatcher_unix_p.h>
++
++QT_BEGIN_NAMESPACE
++
++class QEventDispatcherPhorepocPrivate;
++
++// The event loop waits on the thread's active scheduler, so active objects of native code in the thread run too. Timers and the bookkeeping
++// of socket notifiers are those of QEventDispatcherUNIX.
++class Q_CORE_EXPORT QEventDispatcherPhorepoc : public QEventDispatcherUNIX
++{
++    Q_OBJECT
++    Q_DECLARE_PRIVATE(QEventDispatcherPhorepoc)
++public:
++    explicit QEventDispatcherPhorepoc(QObject *parent = nullptr);
++    ~QEventDispatcherPhorepoc();
++
++    bool processEvents(QEventLoop::ProcessEventsFlags flags) override;
++    void registerTimer(Qt::TimerId timerId, Duration interval, Qt::TimerType timerType, QObject *object) final;
++    void wakeUp() override;
++};
++
++QT_END_NAMESPACE
++
++#endif // QEVENTDISPATCHER_PHOREPOC_P_H
+diff --git a/src/corelib/kernel/qeventdispatcher_unix.cpp b/src/corelib/kernel/qeventdispatcher_unix.cpp
+index 6fda8897..22bf0d94 100644
+--- a/src/corelib/kernel/qeventdispatcher_unix.cpp
++++ b/src/corelib/kernel/qeventdispatcher_unix.cpp
+@@ -97,8 +97,8 @@ static void initThreadPipeFD(int fd)
+ 
+ bool QThreadPipe::init()
+ {
+-#if defined(Q_OS_WASM)
+-    // do nothing.
++#if defined(Q_OS_WASM) || defined(Q_OS_PHOREPOC)
++    // do nothing. (QEventDispatcherPhorepoc waits on the active scheduler and needs no pipe)
+ #elif defined(Q_OS_VXWORKS) && QT_CONFIG(vxpipedrv)
+     RTP_DESC rtpStruct;
+     rtpInfoGet((RTP_ID)NULL, &rtpStruct);
+diff --git a/src/corelib/kernel/qeventdispatcher_unix_p.h b/src/corelib/kernel/qeventdispatcher_unix_p.h
+index 29c000fe..abde197d 100644
+--- a/src/corelib/kernel/qeventdispatcher_unix_p.h
++++ b/src/corelib/kernel/qeventdispatcher_unix_p.h
+@@ -77,7 +77,7 @@ public:
+     void unregisterSocketNotifier(QSocketNotifier *notifier) final;
+ 
+     void registerTimer(Qt::TimerId timerId, Duration interval, Qt::TimerType timerType,
+-                       QObject *object) override final;
++                       QObject *object) override; // (not final: QEventDispatcherPhorepoc)
+     bool unregisterTimer(Qt::TimerId timerId) override final;
+     bool unregisterTimers(QObject *object) override final;
+     QList<TimerInfoV2> timersForObject(QObject *object) const override final;
+diff --git a/src/corelib/plugin/qfactoryloader.cpp b/src/corelib/plugin/qfactoryloader.cpp
+index 5034bcd7..e1f92325 100644
+--- a/src/corelib/plugin/qfactoryloader.cpp
++++ b/src/corelib/plugin/qfactoryloader.cpp
+@@ -262,6 +262,8 @@ inline void QFactoryLoader::Private::updateSinglePath(const QString &path)
+     QDirListing plugins(path,
+ #if defined(Q_OS_WIN) || defined(Q_OS_CYGWIN)
+                 QStringList(QStringLiteral("*.dll")),
++#elif defined(Q_OS_PHOREPOC)
++                QStringList(QStringLiteral("*.qtplugin")),
+ #elif defined(Q_OS_ANDROID)
+                 QStringList("libplugins_%1_*.so"_L1.arg(suffix)),
+ #endif
+diff --git a/src/corelib/plugin/qlibrary.cpp b/src/corelib/plugin/qlibrary.cpp
+index 914a968a..0ac441e4 100644
+--- a/src/corelib/plugin/qlibrary.cpp
++++ b/src/corelib/plugin/qlibrary.cpp
+@@ -181,6 +181,8 @@ static QLibraryScanResult qt_find_pattern(const char *s, qsizetype s_len, QStrin
+     return QMachOParser::parse(s, s_len, errMsg);
+ #elif defined(Q_OS_WIN) || defined(Q_OS_CYGWIN)
+     return QCoffPeParser::parse({s, s_len}, errMsg);
++#elif defined(Q_OS_PHOREPOC)
++    // the stub of a plug-in (qlibrary_phorepoc.cpp): the search below finds it
+ #else
+ #   warning "Qt does not know how to efficiently parse your platform's binary format; using slow fall-back."
+ #endif
+@@ -232,7 +234,7 @@ static QLibraryScanResult findPatternUnloaded(const QString &library, QLibraryPr
+     qsizetype fdlen = qMin(file.size(), MaxMemoryMapSize);
+     const char *filedata = reinterpret_cast<char *>(file.map(0, fdlen));
+ 
+-#ifdef Q_OS_UNIX
++#if defined(Q_OS_UNIX) && !defined(Q_OS_PHOREPOC) // no mapping of files there
+     if (filedata == nullptr) {
+         // If we can't mmap(), then the dynamic loader won't be able to either.
+         // This can't be used as a plugin.
+diff --git a/src/corelib/plugin/qlibrary_phorepoc.cpp b/src/corelib/plugin/qlibrary_phorepoc.cpp
+new file mode 100644
+index 00000000..9d48cf80
+--- /dev/null
++++ b/src/corelib/plugin/qlibrary_phorepoc.cpp
+@@ -0,0 +1,103 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:critical reason:execute-external-code
++
++// Libraries are in \sys\bin of any drive and are loaded by their name alone; a program can neither list nor read that directory. A library
++// has numbers and no names for what it exports, so that resolve() takes a number: "1" is the first ordinal.
++//
++// A plug-in has a stub, a file with the suffix .qtplugin: the name of the library, a line feed and the plug-in's meta data. Its two entry
++// points are the first two ordinals (the tool that makes the image and the stub sees to that).
++
++#include "qlibrary_p.h"
++
++#include <QtCore/qfile.h>
++
++#include <phq_native.h>
++
++QT_BEGIN_NAMESPACE
++
++using namespace Qt::StringLiterals;
++
++QStringList QLibraryPrivate::suffixes_sys(const QString &)
++{
++    return { ".dll"_L1, ".qtplugin"_L1 };
++}
++
++static QString libraryOfStub(const QString &stub, QString *error)
++{
++    QFile f(stub);
++    if (!f.open(QIODevice::ReadOnly)) {
++        *error = f.errorString();
++        return {};
++    }
++    const QByteArray line = f.readLine(256);
++    if (!line.endsWith(".dll\n") || line.contains('/') || line.contains('\\') || line.contains(':')) {
++        *error = QLibrary::tr("The file '%1' is not a valid Qt plugin.").arg(stub);
++        return {};
++    }
++    return QString::fromLatin1(line.chopped(1));
++}
++
++bool QLibraryPrivate::load_sys()
++{
++    QMutexLocker locker(&mutex);
++    QString name = fileName;
++    QString error;
++    if (name.endsWith(".qtplugin"_L1))
++        name = libraryOfStub(fileName, &error);
++    else
++        name = name.mid(qMax(name.lastIndexOf(u'/'), name.lastIndexOf(u'\\')) + 1);
++    if (name.isEmpty()) {
++        errorString = QLibrary::tr("Cannot load library %1: %2").arg(fileName, error);
++        return false;
++    }
++    if (!name.endsWith(".dll"_L1, Qt::CaseInsensitive))
++        name += ".dll"_L1;
++    locker.unlock();                            // (static objects of the library may load others)
++
++    void *handle = nullptr;
++    const int r = phq_library_load(reinterpret_cast<const unsigned short *>(name.utf16()), int(name.size()), &handle);
++
++    locker.relock();
++    if (r != 0) {
++        // KErrNotFound, KErrNotSupported, KErrPermissionDenied: the ones a wrong package leads to
++        const char *why = r == -1 ? "it or a library it needs is not there"
++                        : r == -5 ? "it needs a function that another library does not have"
++                        : r == -46 ? "it has fewer capabilities than the program" : "error";
++        errorString = QLibrary::tr("Cannot load library %1: %2").arg(name, "%1 (%2)"_L1.arg(QLatin1StringView(why)).arg(r));
++        return false;
++    }
++    qualifiedFileName = name;
++    errorString.clear();
++    pHnd.storeRelaxed(handle);
++    return true;
++}
++
++// Static objects of a library are destroyed at the end of the process, so its code has to stay
++bool QLibraryPrivate::unload_sys()
++{
++    errorString.clear();
++    return true;
++}
++
++QFunctionPointer QLibraryPrivate::resolve_sys(const char *symbol)
++{
++    int ordinal = 0;
++    if (pluginState == IsAPlugin) {
++        if (qstrcmp(symbol, "qt_plugin_instance") == 0)
++            ordinal = 1;
++        else if (qstrcmp(symbol, "qt_plugin_query_metadata_v2") == 0)
++            ordinal = 2;
++    }
++    if (ordinal == 0) {
++        bool ok = false;
++        ordinal = QByteArrayView(symbol).toInt(&ok);
++        if (!ok || ordinal < 1) {
++            qWarning("QLibrary::resolve: \"%s\" of %ls: libraries have no names here, only ordinals (\"1\")", symbol, qUtf16Printable(fileName));
++            return nullptr;
++        }
++    }
++    return reinterpret_cast<QFunctionPointer>(phq_library_lookup(pHnd.loadAcquire(), ordinal));
++}
++
++QT_END_NAMESPACE
+diff --git a/src/corelib/text/qlocale_unix.cpp b/src/corelib/text/qlocale_unix.cpp
+index 06e4433f..c882a53c 100644
+--- a/src/corelib/text/qlocale_unix.cpp
++++ b/src/corelib/text/qlocale_unix.cpp
+@@ -10,6 +10,10 @@
+ #include "qvariant.h"
+ #include "qreadwritelock.h"
+ 
++#if defined(Q_OS_PHOREPOC)
++#  include <phq_native.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+ 
+ using namespace Qt::StringLiterals;
+@@ -62,6 +66,10 @@ void QSystemLocaleData::initFromEnvironmentUnprotected()
+     lc_measurement_var  = all.isEmpty() ? qgetenv("LC_MEASUREMENT") : all;
+     lc_collate_var      = all.isEmpty() ? qgetenv("LC_COLLATE") : all;
+     QByteArray lang = qgetenv("LANG");
++#if defined(Q_OS_PHOREPOC)
++    if (lang.isEmpty())
++        lang = phq_locale_name();
++#endif
+     if (lang.isEmpty())
+         lang = QByteArray("C");
+     if (numeric.isEmpty())
+@@ -116,6 +124,10 @@ QLocale QSystemLocale::fallbackLocale() const
+         lang = qEnvironmentVariable("LC_MESSAGES");
+     if (lang.isEmpty())
+         lang = qEnvironmentVariable("LANG");
++#if defined(Q_OS_PHOREPOC)
++    if (lang.isEmpty())
++        lang = QString::fromLatin1(phq_locale_name());
++#endif
+     // if the locale is the "C" locale, then we can return the language we found here:
+     if (lang.isEmpty() || lang == "C"_L1 || lang == "POSIX"_L1)
+         return QLocale(lang);
+diff --git a/src/corelib/thread/qthread_unix.cpp b/src/corelib/thread/qthread_unix.cpp
+index 7f5a5027..17f97554 100644
+--- a/src/corelib/thread/qthread_unix.cpp
++++ b/src/corelib/thread/qthread_unix.cpp
+@@ -66,6 +66,11 @@
+ #  undef PTHREAD_CANCEL_DISABLE
+ #endif
+ 
++#if defined(Q_OS_PHOREPOC)
++#  include <private/qeventdispatcher_phorepoc_p.h>
++#  include <phq_native.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+ 
+ [[maybe_unused]]
+@@ -329,6 +334,8 @@ QAbstractEventDispatcher *QThreadPrivate::createEventDispatcher(QThreadData *dat
+         return new QEventDispatcherCoreFoundation;
+     else
+         return new QEventDispatcherUNIX;
++#elif defined(Q_OS_PHOREPOC)
++    return new QEventDispatcherPhorepoc;
+ #elif defined(Q_OS_WASM)
+     return new QEventDispatcherWasm();
+ #elif !defined(QT_NO_GLIB)
+@@ -358,6 +365,8 @@ static void setCurrentThreadName(QThread *thr, String &objectName)
+         pthread_set_name_np(pthread_self(), name);
+ #  elif defined(Q_OS_QNX) || defined(Q_OS_BSD4)
+         pthread_setname_np(pthread_self(), name);
++#  elif defined(Q_OS_PHOREPOC)
++        phq_thread_name(name);
+ #  elif defined(Q_OS_VXWORKS)
+         // VxWorks limits task names; pthread_setname_np() fails with ERANGE
+         // for names that are too long, leaving the task unnamed. Truncate the
+@@ -621,6 +630,8 @@ int QThread::idealThreadCount() noexcept
+ #endif
+     // as of aug 2008 Integrity only supports one single core CPU
+     cores = 1;
++#elif defined(Q_OS_PHOREPOC)
++    cores = phq_cpu_count();
+ #elif defined(Q_OS_VXWORKS)
+     cpuset_t cpus = vxCpuEnabledGet();
+     cores = 0;
+@@ -924,7 +935,10 @@ void QThread::start(Priority priority)
+ 
+ void QThread::terminate()
+ {
+-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
++#if defined(Q_OS_PHOREPOC)
++    // no pthread_cancel(); RThread::Kill() would leave the heap and every mutex the thread holds locked
++    qWarning("QThread::terminate: not supported on this system");
++#elif !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
+     Q_D(QThread);
+     QMutexLocker locker(&d->mutex);
+ 
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 23aa80d2..c7921b2d 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -25,6 +25,8 @@ if (QT_FEATURE_gui)
+         set(_default_platform "qnx")
+     elseif(INTEGRITY)
+         set(_default_platform "eglfs")
++    elseif(PHOREPOC)
++        set(_default_platform "phorepoc")
+     elseif(HAIKU)
+         set(_default_platform "haiku")
+     elseif(WASM)
+diff --git a/src/network/CMakeLists.txt b/src/network/CMakeLists.txt
+index e3c903b3..f00fec62 100644
+--- a/src/network/CMakeLists.txt
++++ b/src/network/CMakeLists.txt
+@@ -205,7 +205,14 @@ qt_internal_extend_target(Network CONDITION QT_FEATURE_linux_netlink AND UNIX
+         kernel/qnetworkinterface_linux.cpp
+ )
+ 
+-qt_internal_extend_target(Network CONDITION UNIX AND NOT QT_FEATURE_linux_netlink
++qt_internal_extend_target(Network CONDITION PHOREPOC
++    SOURCES
++        kernel/qnetworkinterface_phorepoc.cpp
++    LIBRARIES
++        -linsock -lesock
++)
++
++qt_internal_extend_target(Network CONDITION UNIX AND NOT PHOREPOC AND NOT QT_FEATURE_linux_netlink
+     SOURCES
+         kernel/qnetworkinterface_unix.cpp
+ )
+diff --git a/src/network/kernel/qnetworkinterface_phorepoc.cpp b/src/network/kernel/qnetworkinterface_phorepoc.cpp
+new file mode 100644
+index 00000000..c1a336cc
+--- /dev/null
++++ b/src/network/kernel/qnetworkinterface_phorepoc.cpp
+@@ -0,0 +1,100 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++// The interfaces of the TCP/IP stack (the C library's ioctl() gives neither flags nor netmasks)
++
++#include "qnetworkinterface.h"
++#include "qnetworkinterface_p.h"
++
++#include <QtCore/qscopeguard.h>
++
++#include <phq_native.h>
++
++#ifndef QT_NO_NETWORKINTERFACE
++
++QT_BEGIN_NAMESPACE
++
++static QHostAddress addressOf(const phq_net_address &a)
++{
++    if (a.family == 4)
++        return QHostAddress(quint32(a.bytes[0]) << 24 | a.bytes[1] << 16 | a.bytes[2] << 8 | a.bytes[3]);
++    return a.family == 6 ? QHostAddress(a.bytes) : QHostAddress();
++}
++
++static void add(void *to, const phq_net_interface *e)
++{
++    auto &all = *static_cast<QList<QNetworkInterfacePrivate *> *>(to);
++    const QString name = QString::fromUtf16(reinterpret_cast<const char16_t *>(e->name), e->name_length);
++    QNetworkInterfacePrivate *p = nullptr;
++    for (QNetworkInterfacePrivate *known : std::as_const(all)) {
++        if (known->name == name)
++            p = known;
++    }
++    if (!p) {
++        all += p = new QNetworkInterfacePrivate;
++        p->name = p->friendlyName = name;
++        p->index = e->index;
++        p->mtu = e->mtu;
++        if (e->up)
++            p->flags |= QNetworkInterface::IsUp | QNetworkInterface::IsRunning;
++        if (e->loopback)
++            p->flags |= QNetworkInterface::IsLoopBack;
++        if (e->point_to_point)
++            p->flags |= QNetworkInterface::IsPointToPoint;
++        if (e->can_broadcast)
++            p->flags |= QNetworkInterface::CanBroadcast;
++        if (e->can_multicast)
++            p->flags |= QNetworkInterface::CanMulticast;
++        if (e->loopback)
++            p->type = QNetworkInterface::Loopback;
++        if (e->hardware_length > 0)
++            p->hardwareAddress = QNetworkInterfacePrivate::makeHwAddress(e->hardware_length, const_cast<uchar *>(e->hardware));
++    }
++    QNetworkAddressEntry entry;
++    QHostAddress ip = addressOf(e->address);
++    if (ip.isNull() || ip == QHostAddress::AnyIPv4 || ip == QHostAddress::AnyIPv6)
++        return;                                 // an interface without an address
++    if (ip.protocol() == QHostAddress::IPv6Protocol && ip.isLinkLocal())
++        ip.setScopeId(p->name);
++    entry.setIp(ip);
++    if (const QHostAddress mask = addressOf(e->mask); !mask.isNull())
++        entry.setNetmask(mask);
++    if (e->can_broadcast && ip.protocol() == QHostAddress::IPv4Protocol)
++        entry.setBroadcast(addressOf(e->broadcast));
++    QNetworkInterfacePrivate::calculateDnsEligibility(&entry, false, false);
++    p->addressEntries += entry;
++}
++
++QList<QNetworkInterfacePrivate *> QNetworkInterfaceManager::scan()
++{
++    QList<QNetworkInterfacePrivate *> all;
++    if (const int r = phq_net_interfaces(add, &all); r != 0)
++        qWarning("QNetworkInterface: the TCP/IP stack answers %d", r);
++    return all;
++}
++
++uint QNetworkInterfaceManager::interfaceIndexFromName(const QString &name)
++{
++    const QList<QNetworkInterfacePrivate *> all = QNetworkInterfaceManager().scan();
++    const auto done = qScopeGuard([&] { qDeleteAll(all); });
++    for (const QNetworkInterfacePrivate *p : all) {
++        if (p->name == name)
++            return p->index;
++    }
++    return 0;
++}
++
++QString QNetworkInterfaceManager::interfaceNameFromIndex(uint index)
++{
++    const QList<QNetworkInterfacePrivate *> all = QNetworkInterfaceManager().scan();
++    const auto done = qScopeGuard([&] { qDeleteAll(all); });
++    for (const QNetworkInterfacePrivate *p : all) {
++        if (uint(p->index) == index)
++            return p->name;
++    }
++    return QString::number(index);
++}
++
++QT_END_NAMESPACE
++
++#endif // QT_NO_NETWORKINTERFACE
+diff --git a/src/network/socket/qnativesocketengine_unix.cpp b/src/network/socket/qnativesocketengine_unix.cpp
+index 7fa901a5..1ac5aa3b 100644
+--- a/src/network/socket/qnativesocketengine_unix.cpp
++++ b/src/network/socket/qnativesocketengine_unix.cpp
+@@ -230,7 +230,7 @@ static void convertToLevelAndOption(QNativeSocketEngine::SocketOption opt,
+         level = IPPROTO_TCP;
+ #ifdef TCP_KEEPALIVE
+         n = TCP_KEEPALIVE;
+-#else
++#elif defined(TCP_KEEPIDLE)
+         n = TCP_KEEPIDLE;
+ #endif
+         break;
+@@ -274,6 +274,11 @@ bool QNativeSocketEnginePrivate::createNewSocket(QAbstractSocket::SocketType soc
+     int domain = (socketProtocol == QAbstractSocket::IPv6Protocol
+                   || socketProtocol == QAbstractSocket::AnyIPProtocol) ? AF_INET6 : AF_INET;
+     int type = (socketType == QAbstractSocket::UdpSocket) ? SOCK_DGRAM : SOCK_STREAM;
++#ifdef Q_OS_PHOREPOC
++    // The C library finds no protocol for a datagram socket of IPv6 when it is not named
++    if (protocol == 0)
++        protocol = type == SOCK_DGRAM ? IPPROTO_UDP : IPPROTO_TCP;
++#endif
+ 
+     int socket = qt_safe_socket(domain, type, protocol, O_NONBLOCK);
+     if (socket < 0 && socketProtocol == QAbstractSocket::AnyIPProtocol && (errno == EAFNOSUPPORT || errno == ENOTSUP )) {
+@@ -432,6 +437,12 @@ bool QNativeSocketEnginePrivate::setOption(QNativeSocketEngine::SocketOption opt
+     case QNativeSocketEngine::BindExclusively:
+         return true;
+ 
++#ifdef Q_OS_PHOREPOC
++    case QNativeSocketEngine::BroadcastSocketOption:
++        // Its number there is -1, which means "not known" below
++        return ::setsockopt(socketDescriptor, SOL_SOCKET, SO_BROADCAST, &v, sizeof(v)) == 0;
++#endif
++
+     case QNativeSocketEngine::ReceivePacketInformation:
+         if (socketProtocol == QAbstractSocket::IPv4Protocol) {
+ #if !defined(IP_PKTINFO) && defined(IP_RECVDSTADDR) && defined(IP_RECVIF)
+@@ -915,8 +926,9 @@ qint64 QNativeSocketEnginePrivate::nativePendingDatagramSize() const
+     recvResult = getsockopt(socketDescriptor, SOL_SOCKET, SO_NREAD, &value, &valuelen);
+     if (recvResult != -1)
+         recvResult = value;
+-#elif defined(Q_OS_VXWORKS)
++#elif defined(Q_OS_VXWORKS) || defined(Q_OS_PHOREPOC)
+     // VxWorks: use ioctl(FIONREAD) to query the number of bytes available
++    // (Phorepoc OS: recvmsg() of the C library does not peek)
+     int available = 0;
+     int ioctlResult = ::ioctl(socketDescriptor, FIONREAD, &available);
+     if (ioctlResult != -1)
+diff --git a/src/plugins/platforms/CMakeLists.txt b/src/plugins/platforms/CMakeLists.txt
+index dd7b28d8..fd41dea9 100644
+--- a/src/plugins/platforms/CMakeLists.txt
++++ b/src/plugins/platforms/CMakeLists.txt
+@@ -4,10 +4,10 @@
+ if(ANDROID)
+     add_subdirectory(android)
+ endif()
+-if(NOT WASM)
++if(NOT WASM AND NOT PHOREPOC)
+     add_subdirectory(minimal)
+ endif()
+-if(QT_FEATURE_freetype AND NOT WASM)
++if(QT_FEATURE_freetype AND NOT WASM AND NOT PHOREPOC)
+     add_subdirectory(offscreen)
+ endif()
+ if(QT_FEATURE_xcb)
+@@ -25,6 +25,9 @@ endif()
+ if(QT_FEATURE_direct2d1_1 AND QT_FEATURE_directwrite)
+     add_subdirectory(direct2d)
+ endif()
++if(PHOREPOC)
++    add_subdirectory(phorepoc)
++endif()
+ if(QNX)
+     add_subdirectory(qnx)
+ endif()
+diff --git a/src/plugins/platforms/phorepoc/CMakeLists.txt b/src/plugins/platforms/phorepoc/CMakeLists.txt
+new file mode 100644
+index 00000000..5432cd4d
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/CMakeLists.txt
+@@ -0,0 +1,37 @@
++# Copyright (C) 2026 The Phorepoc Authors
++# SPDX-License-Identifier: BSD-3-Clause
++
++#####################################################################
++## QPhorepocIntegrationPlugin Plugin:
++#####################################################################
++
++qt_internal_add_plugin(QPhorepocIntegrationPlugin
++    OUTPUT_NAME qphorepoc
++    PLUGIN_TYPE platforms
++    DEFAULT_IF "phorepoc" IN_LIST QT_QPA_PLATFORMS
++    SOURCES
++        main.cpp
++        qphorepocintegration.cpp qphorepocintegration.h
++        qphorepocinputcontext.cpp qphorepocinputcontext.h
++        qphorepocnative.h
++    LIBRARIES
++        Qt::Core
++        Qt::CorePrivate
++        Qt::Gui
++        Qt::GuiPrivate
++)
++
++# Native C++ has another set of headers, and a 2-byte wchar_t: it goes to the platform's own compiler line
++foreach(name qphorepocnative_phorepoc qphorepoctext_phorepoc)
++    set(native_source ${CMAKE_CURRENT_SOURCE_DIR}/${name}.cpp)
++    set(native_object ${CMAKE_CURRENT_BINARY_DIR}/${name}.o)
++    add_custom_command(OUTPUT ${native_object}
++        COMMAND ${QT_PHOREPOC_NATIVE_CXX} -c ${native_source} -o ${native_object}
++        DEPENDS ${native_source} ${CMAKE_CURRENT_SOURCE_DIR}/qphorepocnative.h ${CMAKE_CURRENT_SOURCE_DIR}/qphorepoctext_p.h
++        VERBATIM)
++    set_source_files_properties(${native_object} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
++    target_sources(QPhorepocIntegrationPlugin PRIVATE ${native_object})
++endforeach()
++target_link_libraries(QPhorepocIntegrationPlugin PRIVATE
++    -lavkon -leikcoctl -leikcore -lcone -lws32 -lfbscli -lgdi -lapparc -lapgrfx
++    -lfepbase -laknskins -leikctl -letext -lbafl -lestor -lefsrv -lbitgdi)
+diff --git a/src/plugins/platforms/phorepoc/main.cpp b/src/plugins/platforms/phorepoc/main.cpp
+new file mode 100644
+index 00000000..432748d5
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/main.cpp
+@@ -0,0 +1,23 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qphorepocintegration.h"
++
++#include <qpa/qplatformintegrationplugin.h>
++
++QT_BEGIN_NAMESPACE
++
++class QPhorepocIntegrationPlugin : public QPlatformIntegrationPlugin
++{
++    Q_OBJECT
++    Q_PLUGIN_METADATA(IID QPlatformIntegrationFactoryInterface_iid FILE "phorepoc.json")
++public:
++    QPlatformIntegration *create(const QString &system, const QStringList &) override
++    {
++        return system.compare(QLatin1StringView("phorepoc"), Qt::CaseInsensitive) == 0 ? new QPhorepocIntegration : nullptr;
++    }
++};
++
++QT_END_NAMESPACE
++
++#include "main.moc"
+diff --git a/src/plugins/platforms/phorepoc/phorepoc.json b/src/plugins/platforms/phorepoc/phorepoc.json
+new file mode 100644
+index 00000000..68ab741d
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/phorepoc.json
+@@ -0,0 +1,3 @@
++{
++    "Keys": [ "phorepoc" ]
++}
+diff --git a/src/plugins/platforms/phorepoc/qphorepocinputcontext.cpp b/src/plugins/platforms/phorepoc/qphorepocinputcontext.cpp
+new file mode 100644
+index 00000000..0eb04448
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocinputcontext.cpp
+@@ -0,0 +1,354 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qphorepocinputcontext.h"
++
++#include <qpa/qwindowsysteminterface.h>
++#include <QtGui/qevent.h>
++#include <QtGui/qfontmetrics.h>
++#include <QtGui/qguiapplication.h>
++#include <QtGui/qtextformat.h>
++#include <QtGui/qwindow.h>
++
++QT_BEGIN_NAMESPACE
++
++using namespace Qt::StringLiterals;
++
++QPhorepocInputContext *QPhorepocInputContext::self;
++
++QPhorepocInputContext::QPhorepocInputContext()
++{
++    self = this;
++    static const qsym_editor editor = { length, maximum, selection, text, caret, select, preedit, committed, cancelled, can, edit, panel };
++    const int r = qsym_text_start(&editor);
++    valid = r == 0;
++    if (!valid)
++        qWarning("qphorepoc: no text input through the system's input methods: error %d", r);
++}
++
++QPhorepocInputContext::~QPhorepocInputContext()
++{
++    object = nullptr;
++    if (valid)
++        qsym_text_stop();
++    self = nullptr;
++}
++
++// ---- from Qt
++
++void QPhorepocInputContext::setFocusObject(QObject *to)
++{
++    if (!valid)
++        return;
++    const Call call;
++    QObject *const before = object;
++    if (object != to) {
++        inlineText.clear();                     // (Qt has committed it, or the object is gone)
++        inlineCursor = 0;
++        qsym_text_cancel();
++    }
++    object = inputMethodAccepted() ? to : nullptr;
++    unsigned hints = 0;
++    if (object) {
++        static constexpr struct { Qt::InputMethodHint from; unsigned to; } map[] = {
++            { Qt::ImhHiddenText, QSYM_TEXT_HIDDEN }, { Qt::ImhNoAutoUppercase, QSYM_TEXT_NO_AUTO_UPPER },
++            { Qt::ImhPreferNumbers, QSYM_TEXT_NUMBERS }, { Qt::ImhPreferUppercase, QSYM_TEXT_UPPER },
++            { Qt::ImhPreferLowercase, QSYM_TEXT_LOWER }, { Qt::ImhNoPredictiveText, QSYM_TEXT_NO_PREDICTION },
++            { Qt::ImhSensitiveData, QSYM_TEXT_NO_PREDICTION }, { Qt::ImhDigitsOnly, QSYM_TEXT_NUMBERS_ONLY },
++            { Qt::ImhFormattedNumbersOnly, QSYM_TEXT_NUMBERS_ONLY | QSYM_TEXT_FORMATTED },
++            { Qt::ImhDialableCharactersOnly, QSYM_TEXT_NUMBERS_ONLY | QSYM_TEXT_PHONE }, { Qt::ImhUppercaseOnly, QSYM_TEXT_UPPER_ONLY },
++            { Qt::ImhLowercaseOnly, QSYM_TEXT_LOWER_ONLY }, { Qt::ImhEmailCharactersOnly, QSYM_TEXT_EMAIL }, { Qt::ImhUrlCharactersOnly, QSYM_TEXT_URL }
++        };
++        const auto h = Qt::InputMethodHints(ask(Qt::ImHints).toInt());
++        for (const auto &m : map)
++            hints |= h & m.from ? m.to : 0;
++        if (h & (Qt::ImhUppercaseOnly | Qt::ImhLowercaseOnly | Qt::ImhEmailCharactersOnly | Qt::ImhUrlCharactersOnly))
++            hints &= ~unsigned(QSYM_TEXT_NUMBERS_ONLY);         // several "only" together allow each of them
++    }
++    qsym_text_focus(object != nullptr, hints, object != before);
++}
++
++void QPhorepocInputContext::update(Qt::InputMethodQueries queries)
++{
++    if (!valid)
++        return;
++    if (queries & (Qt::ImEnabled | Qt::ImHints))
++        setFocusObject(QGuiApplication::focusObject());
++    if (!object || !(queries & (Qt::ImCursorPosition | Qt::ImSurroundingText | Qt::ImAnchorPosition | Qt::ImCurrentSelection)))
++        return;
++    const Call call;
++    qsym_text_changed();
++}
++
++// The editor no longer has the inline text: nothing may be sent to it
++void QPhorepocInputContext::reset()
++{
++    inlineText.clear();
++    inlineCursor = 0;
++    if (valid) {
++        const Call call;
++        qsym_text_cancel();
++    }
++}
++
++void QPhorepocInputContext::commit()
++{
++    committed();
++    reset();
++}
++
++void QPhorepocInputContext::invokeAction(QInputMethod::Action action, int)
++{
++    if (action == QInputMethod::Click)
++        commit();
++}
++
++void QPhorepocInputContext::showInputPanel()
++{
++    if (!valid || !object)
++        return;
++    const Call call;
++    qsym_text_panel(1);
++}
++
++void QPhorepocInputContext::hideInputPanel()
++{
++    if (!valid || !isInputPanelVisible())
++        return;
++    const Call call;
++    qsym_text_panel(0);
++}
++
++// ---- from the framework
++
++QVariant QPhorepocInputContext::ask(Qt::InputMethodQuery query)
++{
++    if (!self || !self->object)
++        return QVariant();
++    QInputMethodQueryEvent e(query);
++    QCoreApplication::sendEvent(self->object, &e);
++    return e.value(query);
++}
++
++bool QPhorepocInputContext::send(QInputMethodEvent &event)
++{
++    return self && self->object && QCoreApplication::sendEvent(self->object, &event);
++}
++
++// Keys that were pressed before what the FEP does now may still be in Qt's queue
++void QPhorepocInputContext::first()
++{
++    if (self && !self->depth)
++        QWindowSystemInterface::flushWindowSystemEvents();
++}
++
++QString QPhorepocInputContext::content(int *cursor, int *anchor)
++{
++    QString s = ask(Qt::ImSurroundingText).toString();
++    int c = qBound(0, ask(Qt::ImCursorPosition).toInt(), int(s.size()));
++    int a = qBound(0, ask(Qt::ImAnchorPosition).toInt(), int(s.size()));
++    if (self && !self->inlineText.isEmpty()) {
++        s.insert(c, self->inlineText);
++        c += self->inlineCursor;
++        a = c;
++    } else if (s.isEmpty() && ask(Qt::ImAbsolutePosition).toInt() > 0) {
++        s = u"\u2029"_s;                        // an empty paragraph after others: there is something for a backspace
++        c = a = 1;
++    }
++    if (cursor)
++        *cursor = c;
++    if (anchor)
++        *anchor = a;
++    return s;
++}
++
++int QPhorepocInputContext::length()
++{
++    return int(content(nullptr, nullptr).size());
++}
++
++int QPhorepocInputContext::maximum()
++{
++    bool given = false;
++    const int n = ask(Qt::ImMaximumTextLength).toInt(&given);
++    return given && n > 0 ? n : 0x7fffffff;
++}
++
++void QPhorepocInputContext::selection(int *cursor, int *anchor)
++{
++    content(cursor, anchor);
++}
++
++int QPhorepocInputContext::text(int from, int count, unsigned short *to)
++{
++    const QString s = content(nullptr, nullptr).mid(from, count);
++    memcpy(to, s.utf16(), size_t(s.size()) * 2);
++    return int(s.size());
++}
++
++void QPhorepocInputContext::caret(int *x, int *baseline, int *height, int *ascent)
++{
++    *x = *baseline = *height = *ascent = 0;
++    const QWindow *w = QGuiApplication::focusWindow();
++    if (!w || !self || !self->object)
++        return;
++    const QRect r = QRectF(cursorRectangle()).toRect().translated(w->mapToGlobal(QPoint()));
++    const QFontMetrics m(ask(Qt::ImFont).value<QFont>());
++    *x = r.left();
++    *height = m.height();
++    *ascent = m.ascent();
++    *baseline = r.top() + (r.height() - m.height()) / 2 + m.ascent();
++}
++
++void QPhorepocInputContext::select(int cursor, int anchor)
++{
++    first();
++    if (!self || !self->inlineText.isEmpty())
++        return;                                 // (the cursor within inline text comes with that text)
++    QInputMethodEvent e(QString(), { QInputMethodEvent::Attribute(QInputMethodEvent::Selection, anchor, cursor - anchor, QVariant()) });
++    send(e);
++}
++
++void QPhorepocInputContext::preedit(const unsigned short *text, int length, int cursor, int cursorVisible, int isFirst, const qsym_text_format *formats, int count)
++{
++    if (!self)
++        return;
++    if (isFirst) {
++        first();
++        if (!length && !ask(Qt::ImCurrentSelection).toString().isEmpty()) {     // the selection goes even when nothing takes its place yet
++            QInputMethodEvent something(u" "_s, {}), nothing(QString(), {});
++            send(something);
++            send(nothing);
++        }
++    }
++    self->inlineText = QString::fromUtf16(reinterpret_cast<const char16_t *>(text), length);
++    self->inlineCursor = qBound(0, cursor, length);
++    QList<QInputMethodEvent::Attribute> attributes;
++    for (int i = 0; i < count; ++i) {
++        QTextCharFormat f;
++        f.setFontUnderline(formats[i].underline);
++        if (formats[i].background)
++            f.setBackground(QColor::fromRgb(formats[i].background));
++        if (formats[i].foreground)
++            f.setForeground(QColor::fromRgb(formats[i].foreground));
++        attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::TextFormat, formats[i].from, formats[i].count, f));
++    }
++    attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::Cursor, self->inlineCursor, cursorVisible, QVariant()));
++    QInputMethodEvent e(self->inlineText, attributes);
++    send(e);
++}
++
++void QPhorepocInputContext::committed()
++{
++    if (!self || self->inlineText.isEmpty())
++        return;
++    QInputMethodEvent e;
++    e.setCommitString(std::exchange(self->inlineText, QString()).replace(QChar::ParagraphSeparator, u'\n'));
++    self->inlineCursor = 0;
++    send(e);
++}
++
++void QPhorepocInputContext::cancelled()
++{
++    if (!self || self->inlineText.isEmpty())
++        return;
++    self->inlineText.clear();
++    self->inlineCursor = 0;
++    QInputMethodEvent e;
++    send(e);
++}
++
++// Cut, copy, paste and undo are slots of the text widgets and of Qt Quick's text items
++static constexpr const char *slots_[] = { "cut", "copy", "paste", "undo" };
++
++int QPhorepocInputContext::can(int edit)
++{
++    if (!self || !self->object)
++        return 0;
++    if (self->object->metaObject()->indexOfMethod(QByteArray(QByteArray(slots_[edit]) + "()").constData()) < 0)
++        return 0;
++    const bool readOnly = ask(Qt::ImReadOnly).toBool();
++    const bool hidden = Qt::InputMethodHints(ask(Qt::ImHints).toInt()) & Qt::ImhHiddenText;
++    const bool selected = !ask(Qt::ImCurrentSelection).toString().isEmpty();
++    switch (edit) {
++    case QSYM_EDIT_CUT:
++        return selected && !hidden && !readOnly;
++    case QSYM_EDIT_COPY:
++        return selected && !hidden;
++    case QSYM_EDIT_PASTE: {
++        const QMimeData *data = QGuiApplication::clipboard()->mimeData();
++        return !readOnly && data && data->hasText();
++    }
++    default:
++        return !readOnly && self->object->property("undoAvailable").toBool();
++    }
++}
++
++void QPhorepocInputContext::edit(int edit)
++{
++    first();
++    if (self && self->object)
++        QMetaObject::invokeMethod(self->object, slots_[edit]);
++}
++
++void QPhorepocInputContext::panel()
++{
++    if (self)
++        self->emitInputPanelVisibleChanged();
++}
++
++// ---- clipboard
++
++QString QPhorepocClipboard::systemText()
++{
++    QString s;
++    const int r = qsym_clipboard_get([](void *to, const unsigned short *text, int length) {
++        *static_cast<QString *>(to) = QString::fromUtf16(reinterpret_cast<const char16_t *>(text), length);
++    }, &s);
++    if (r != 0)
++        qWarning("qphorepoc: reading the clipboard: error %d", r);
++    s.replace(QChar::ParagraphSeparator, u'\n');
++    s.replace(QChar::LineSeparator, u'\n');
++    return s;
++}
++
++QMimeData *QPhorepocClipboard::mimeData(QClipboard::Mode mode)
++{
++    if (mode != QClipboard::Clipboard)
++        return nullptr;
++    const QString now = systemText();
++    if (own && now == last)
++        return own.get();
++    own.reset();                                // another application, or a control of the framework, has copied something
++    last = now;
++    if (!others)
++        others = std::make_unique<QMimeData>();
++    others->clear();
++    if (!now.isEmpty())
++        others->setText(now);
++    return others.get();
++}
++
++void QPhorepocClipboard::setMimeData(QMimeData *data, QClipboard::Mode mode)
++{
++    if (mode != QClipboard::Clipboard) {
++        delete data;
++        return;
++    }
++    own.reset(data);
++    QString text = data ? data->text() : QString();
++    text.replace(u"\r\n"_s, u"\n"_s);
++    const QString theirs = QString(text).replace(u'\n', QChar::ParagraphSeparator);
++    if (const int r = qsym_clipboard_set(reinterpret_cast<const unsigned short *>(theirs.utf16()), int(theirs.size())); r != 0 && !(theirs.isEmpty() && r == -1))
++        qWarning("qphorepoc: writing the clipboard: error %d", r);
++    last = text;
++    emitChanged(mode);
++}
++
++void QPhorepocClipboard::check()
++{
++    if (systemText() != last)
++        emitChanged(QClipboard::Clipboard);     // (mimeData takes it over)
++}
++
++QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/phorepoc/qphorepocinputcontext.h b/src/plugins/platforms/phorepoc/qphorepocinputcontext.h
+new file mode 100644
+index 00000000..5081878f
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocinputcontext.h
+@@ -0,0 +1,86 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPHOREPOCINPUTCONTEXT_H
++#define QPHOREPOCINPUTCONTEXT_H
++
++#include "qphorepocnative.h"
++
++#include <qpa/qplatformclipboard.h>
++#include <qpa/qplatforminputcontext.h>
++#include <QtCore/qmimedata.h>
++#include <QtCore/qpointer.h>
++
++#include <memory>
++
++QT_BEGIN_NAMESPACE
++
++class QInputMethodEvent;
++
++// Between the object that has Qt's focus and the front end processor (FEP) of the system, for which the application has one editor
++class QPhorepocInputContext : public QPlatformInputContext
++{
++public:
++    QPhorepocInputContext();
++    ~QPhorepocInputContext() override;
++
++    void reset() override;
++    void commit() override;
++    void update(Qt::InputMethodQueries queries) override;
++    void invokeAction(QInputMethod::Action action, int cursorPosition) override;
++    void showInputPanel() override;
++    void hideInputPanel() override;
++    bool isInputPanelVisible() const override { return qsym_text_panel_visible(); }
++    void setFocusObject(QObject *object) override;
++
++private:
++    struct Call                                 // from Qt into the framework
++    {
++        Call() { ++self->depth; }
++        ~Call() { --self->depth; }
++    };
++    static QVariant ask(Qt::InputMethodQuery query);
++    static bool send(QInputMethodEvent &event);
++    static void first();
++    static QString content(int *cursor, int *anchor);
++    static int length();
++    static int maximum();
++    static void selection(int *cursor, int *anchor);
++    static int text(int from, int count, unsigned short *to);
++    static void caret(int *x, int *baseline, int *height, int *ascent);
++    static void select(int cursor, int anchor);
++    static void preedit(const unsigned short *text, int length, int cursor, int cursorVisible, int first, const qsym_text_format *formats, int count);
++    static void committed();
++    static void cancelled();
++    static int can(int edit);
++    static void edit(int edit);
++    static void panel();
++
++    static QPhorepocInputContext *self;
++    QPointer<QObject> object;
++    QString inlineText;
++    int inlineCursor = 0;
++    int depth = 0;
++    bool valid = false;
++};
++
++class QPhorepocClipboard : public QPlatformClipboard
++{
++public:
++    QMimeData *mimeData(QClipboard::Mode mode) override;
++    void setMimeData(QMimeData *data, QClipboard::Mode mode) override;
++    bool supportsMode(QClipboard::Mode mode) const override { return mode == QClipboard::Clipboard; }
++    bool ownsMode(QClipboard::Mode mode) const override { return mode == QClipboard::Clipboard && own; }
++
++    void check();                               // the application comes to the foreground: another one may have copied something
++
++private:
++    static QString systemText();
++    std::unique_ptr<QMimeData> own;             // what this application put there; it can have more than the text
++    std::unique_ptr<QMimeData> others;
++    QString last;                               // the text of the system's clipboard
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.cpp b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
+new file mode 100644
+index 00000000..b631bd8d
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
+@@ -0,0 +1,734 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qphorepocintegration.h"
++#include "qphorepocinputcontext.h"
++
++#include <QtCore/qdir.h>
++#include <QtCore/qendian.h>
++#include <QtCore/qfile.h>
++#include <QtCore/private/qeventdispatcher_phorepoc_p.h>
++#include <QtGui/qfontdatabase.h>
++#include <QtGui/private/qguiapplication_p.h>
++
++#include <cmath>
++
++QT_BEGIN_NAMESPACE
++
++using namespace Qt::StringLiterals;
++
++QPhorepocIntegration *QPhorepocIntegration::self;
++
++// ---- event loop
++
++class QPhorepocGuiEventDispatcher : public QEventDispatcherPhorepoc
++{
++public:
++    bool processEvents(QEventLoop::ProcessEventsFlags flags) override
++    {
++        const bool sent = QEventDispatcherPhorepoc::processEvents(flags);
++        return QWindowSystemInterface::sendWindowSystemEvents(flags) || sent;
++    }
++};
++
++// ---- integration
++
++QPhorepocIntegration::QPhorepocIntegration()
++{
++    self = this;
++    static const qsym_events events = { onKey, onPointer, onFocus, onScreen, onForeground, onTheme, onQuit };
++    if (const int r = qsym_app_start(&events); r != 0)
++        qFatal("the application framework does not start: error %d", r);
++}
++
++QPhorepocIntegration::~QPhorepocIntegration()
++{
++    qsym_app_stop();                            // (after the event dispatcher, whose active objects are on its scheduler)
++    self = nullptr;
++}
++
++void QPhorepocIntegration::initialize()
++{
++    theScreen = new QPhorepocScreen;
++    QWindowSystemInterface::handleScreenAdded(theScreen);
++    touch = std::make_unique<QPointingDevice>(u"touch screen"_s, 1, QInputDevice::DeviceType::TouchScreen, QPointingDevice::PointerType::Finger,
++                                              QInputDevice::Capability::Position | QInputDevice::Capability::Area
++                                                      | QInputDevice::Capability::NormalizedPosition, theScreen->maxPointers(), 0);
++    QWindowSystemInterface::registerInputDevice(touch.get());
++    input = std::make_unique<QPhorepocInputContext>();
++    board = std::make_unique<QPhorepocClipboard>();
++}
++
++void QPhorepocIntegration::destroy()
++{
++    input.reset();
++    board.reset();
++    if (theScreen)
++        QWindowSystemInterface::handleScreenRemoved(theScreen);
++    theScreen = nullptr;
++}
++
++bool QPhorepocIntegration::hasCapability(Capability cap) const
++{
++    switch (cap) {
++    case ThreadedPixmaps:
++    case MultipleWindows:
++    case NonFullScreenWindows:
++    case WindowActivation:
++    case ApplicationState:
++        return true;
++    default:
++        return QPlatformIntegration::hasCapability(cap);
++    }
++}
++
++QPlatformWindow *QPhorepocIntegration::createPlatformWindow(QWindow *window) const
++{
++    return new QPhorepocWindow(window);
++}
++
++QPlatformBackingStore *QPhorepocIntegration::createPlatformBackingStore(QWindow *window) const
++{
++    return new QPhorepocBackingStore(window);
++}
++
++QAbstractEventDispatcher *QPhorepocIntegration::createEventDispatcher() const
++{
++    return new QPhorepocGuiEventDispatcher;
++}
++
++QPlatformTheme *QPhorepocIntegration::createPlatformTheme(const QString &) const
++{
++    return theme = new QPhorepocTheme(fonts);
++}
++
++QPlatformInputContext *QPhorepocIntegration::inputContext() const
++{
++    return input.get();
++}
++
++QPlatformClipboard *QPhorepocIntegration::clipboard() const
++{
++    return board.get();
++}
++
++QVariant QPhorepocIntegration::styleHint(StyleHint hint) const
++{
++    if (hint == ShowIsMaximized)
++        return true;                            // a main window fills the area the framework gives the application
++    return QPlatformIntegration::styleHint(hint);
++}
++
++Qt::WindowState QPhorepocIntegration::defaultWindowState(Qt::WindowFlags flags) const
++{
++    const Qt::WindowFlags type = flags & Qt::WindowType_Mask;
++    return type == Qt::Window ? Qt::WindowMaximized : Qt::WindowNoState;
++}
++
++// ---- events from the framework
++
++static Qt::KeyboardModifiers fromNativeModifiers(unsigned m)
++{
++    Qt::KeyboardModifiers r;
++    r.setFlag(Qt::ShiftModifier, m & QSYM_MOD_SHIFT);
++    r.setFlag(Qt::ControlModifier, m & QSYM_MOD_CONTROL);
++    r.setFlag(Qt::AltModifier, m & QSYM_MOD_ALT);
++    r.setFlag(Qt::MetaModifier, m & QSYM_MOD_META);
++    r.setFlag(Qt::KeypadModifier, m & QSYM_MOD_KEYPAD);
++    return r;
++}
++
++static int fromNativeKey(int key)
++{
++    static constexpr Qt::Key keys[] = {
++        Qt::Key_unknown, Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down, Qt::Key_Home, Qt::Key_End, Qt::Key_PageUp,
++        Qt::Key_PageDown, Qt::Key_Insert, Qt::Key_Delete, Qt::Key_Backspace, Qt::Key_Tab, Qt::Key_Return, Qt::Key_Escape,
++        Qt::Key_Select, Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_Meta, Qt::Key_CapsLock, Qt::Key_Menu
++    };
++    static_assert(std::size(keys) == QSYM_KEY_F1);
++    return key >= QSYM_KEY_F1 ? Qt::Key_F1 + (key - QSYM_KEY_F1) : keys[key];
++}
++
++void QPhorepocIntegration::onKey(void *window, int press, int key, unsigned character, unsigned scan, unsigned mods, int repeats)
++{
++    self->modifiers = fromNativeModifiers(mods);
++    int code = Qt::Key_unknown;
++    QString text;
++    if (key != QSYM_KEY_NONE) {
++        code = fromNativeKey(key);
++        if (code == Qt::Key_Tab && self->modifiers & Qt::ShiftModifier)
++            code = Qt::Key_Backtab;
++        if (code == Qt::Key_Return && self->modifiers & Qt::KeypadModifier)
++            code = Qt::Key_Enter;
++        if (code == Qt::Key_Return || code == Qt::Key_Enter)
++            text = u"\r"_s;
++        else if (code == Qt::Key_Tab)
++            text = u"\t"_s;
++        else if (code == Qt::Key_Backspace)
++            text = u"\b"_s;
++    } else if (character) {
++        code = character < 0x20 ? character + 0x40 : QChar::toUpper(char32_t(character));      // Ctrl+A arrives as 1
++        text = QString::fromUcs4(reinterpret_cast<const char32_t *>(&character), 1);
++    }
++    QWindowSystemInterface::handleExtendedKeyEvent(static_cast<QPhorepocWindow *>(window)->window(), press ? QEvent::KeyPress : QEvent::KeyRelease,
++                                                   code, self->modifiers, scan, character, mods, text, repeats > 0, ushort(1 + qMax(0, repeats)));
++}
++
++// A mouse is one to Qt as well: it hovers, and has a right button
++void QPhorepocIntegration::onMouse(QWindow *window, int type, int button, QPointF at)
++{
++    static constexpr Qt::MouseButton names[] = { Qt::NoButton, Qt::LeftButton, Qt::MiddleButton, Qt::RightButton };
++    const QPointF local = window->mapFromGlobal(at);
++    switch (type) {
++    case QSYM_POINTER_ENTER:                    // (without a position; a move follows)
++        return;
++    case QSYM_POINTER_LEAVE:
++        if (!self->buttons)
++            QWindowSystemInterface::handleLeaveEvent(window);
++        return;
++    case QSYM_POINTER_MOVE:
++        QWindowSystemInterface::handleMouseEvent(window, local, at, self->buttons, Qt::NoButton, QEvent::MouseMove, self->modifiers);
++        return;
++    default:
++        if (type == QSYM_POINTER_UP && !(self->buttons & names[button]))
++            return;                             // its press went to a window that is gone
++        self->buttons.setFlag(names[button], type == QSYM_POINTER_DOWN);
++        QWindowSystemInterface::handleMouseEvent(window, local, at, self->buttons, names[button],
++                                                 type == QSYM_POINTER_DOWN ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease, self->modifiers);
++    }
++}
++
++void QPhorepocIntegration::onPointer(void *window, int id, int type, int button, int x, int y, unsigned mods)
++{
++    self->modifiers = fromNativeModifiers(mods);
++    const QPointF at(x, y);
++    if (id == QSYM_MOUSE)
++        return onMouse(static_cast<QPhorepocWindow *>(window)->window(), type, button, at);
++    if (type != QSYM_POINTER_DOWN && !self->touches.contains(id))
++        return;                                 // its beginning went to a window that is gone
++    if (type == QSYM_POINTER_DOWN)
++        self->touches.insert(id, at);
++    const QSizeF whole = self->theScreen->geometry().size();
++    QList<QWindowSystemInterface::TouchPoint> points;
++    for (auto it = self->touches.begin(); it != self->touches.end(); ++it) {
++        QWindowSystemInterface::TouchPoint p;
++        p.id = it.key();
++        if (it.key() == id) {
++            p.state = type == QSYM_POINTER_DOWN ? QEventPoint::State::Pressed
++                    : type == QSYM_POINTER_UP ? QEventPoint::State::Released
++                    : it.value() == at ? QEventPoint::State::Stationary : QEventPoint::State::Updated;
++            it.value() = at;
++        }
++        p.area = QRectF(it.value(), QSizeF(1, 1)).translated(-0.5, -0.5);
++        p.normalPosition = QPointF(it.value().x() / whole.width(), it.value().y() / whole.height());
++        p.pressure = p.state == QEventPoint::State::Released ? 0 : 1;
++        points.append(p);
++    }
++    if (type == QSYM_POINTER_UP)
++        self->touches.remove(id);
++    QWindowSystemInterface::handleTouchEvent(static_cast<QPhorepocWindow *>(window)->window(), self->touch.get(), points, self->modifiers);
++}
++
++void QPhorepocIntegration::onFocus(void *window, int focused)
++{
++    auto *w = static_cast<QPhorepocWindow *>(window);
++    w->setFocused(focused);
++    if (focused)
++        QWindowSystemInterface::handleFocusWindowChanged(w->window(), Qt::ActiveWindowFocusReason);
++    else if (QGuiApplicationPrivate::focus_window == w->window())
++        QWindowSystemInterface::handleFocusWindowChanged(nullptr, Qt::ActiveWindowFocusReason);
++}
++
++void QPhorepocIntegration::onScreen()
++{
++    if (!self->theScreen || !self->theScreen->update())
++        return;
++    QWindowSystemInterface::handleScreenGeometryChange(self->theScreen->screen(), self->theScreen->geometry(), self->theScreen->availableGeometry());
++    for (QPhorepocWindow *w : std::as_const(self->allWindows))
++        w->screenChanged();
++}
++
++void QPhorepocIntegration::onForeground(int foreground)
++{
++    QWindowSystemInterface::handleApplicationStateChanged(foreground ? Qt::ApplicationActive : Qt::ApplicationInactive);
++    if (foreground && self->board)
++        self->board->check();
++}
++
++void QPhorepocIntegration::onTheme()
++{
++    if (!self->theme)
++        return;
++    self->theme->changed();
++    QWindowSystemInterface::handleThemeChange();
++}
++
++void QPhorepocIntegration::onQuit(int window)
++{
++    QWindow *w = QGuiApplication::focusWindow();
++    if (window && w)
++        QWindowSystemInterface::handleCloseEvent(w);            // the softkey: this window; the last one ends the application
++    else
++        QWindowSystemInterface::handleApplicationTermination();
++}
++
++// ---- screen
++
++bool QPhorepocScreen::update()
++{
++    const qsym_screen old = std::exchange(s, {});
++    qsym_screen_get(&s);
++    return memcmp(&old, &s, sizeof s) != 0;
++}
++
++// ---- window
++
++QPhorepocWindow::QPhorepocWindow(QWindow *window) : QPlatformWindow(window) {}
++
++void QPhorepocWindow::initialize()
++{
++    const Qt::WindowType type = window()->type();
++    alpha = window()->format().alphaBufferSize() > 0;
++    int error;
++    native = qsym_window_new(this, (alpha ? QSYM_WINDOW_ALPHA : 0) | (type == Qt::Popup || type == Qt::ToolTip ? QSYM_WINDOW_POPUP : 0), &error);
++    if (!native)
++        qFatal("no window from the window server: error %d", error);
++    if (parent())
++        qWarning("qphorepoc: a native child window (%s) is shown as a window of its own; WA_NativeWindow is not implemented", qPrintable(window()->objectName()));
++    QPhorepocIntegration::instance()->windows().append(this);
++
++    const QSize screenSize = screen()->availableGeometry().size();
++    QRect r = initialGeometry(window(), windowGeometry(), qMin(screenSize.width(), 320), qMin(screenSize.height(), 240));
++    normalGeometry = r;
++    setWindowTitle(window()->title());          // (the frame counts in the geometry)
++    setWindowState(window()->windowStates());
++    if (state == Qt::WindowNoState)
++        setGeometry(r);
++}
++
++QPhorepocWindow::~QPhorepocWindow()
++{
++    QPhorepocIntegration::instance()->windows().removeOne(this);
++    qsym_window_delete(native);
++}
++
++void QPhorepocWindow::setGeometry(const QRect &rect)
++{
++    if (state & (Qt::WindowMaximized | Qt::WindowFullScreen)) {
++        normalGeometry = rect;                  // for later; the area of the state stays
++        applyState();
++        return;
++    }
++    normalGeometry = rect;
++    const qsym_rect r = toNative(rect);
++    qsym_window_geometry(native, &r);
++    QPlatformWindow::setGeometry(rect);
++    QWindowSystemInterface::handleGeometryChange(window(), rect);
++}
++
++void QPhorepocWindow::applyState()
++{
++    const QRect rect = state & Qt::WindowFullScreen ? screen()->geometry() : screen()->availableGeometry();
++    const qsym_rect r = toNative(rect);
++    qsym_window_geometry(native, &r);
++    QPlatformWindow::setGeometry(rect);
++    QWindowSystemInterface::handleGeometryChange(window(), rect);
++}
++
++void QPhorepocWindow::screenChanged()
++{
++    if (state & (Qt::WindowMaximized | Qt::WindowFullScreen)) {
++        applyState();
++        if (visible)
++            QWindowSystemInterface::handleExposeEvent(window(), QRect(QPoint(), geometry().size()));
++    }
++}
++
++void QPhorepocWindow::setWindowState(Qt::WindowStates to)
++{
++    if (to & Qt::WindowMinimized) {
++        qsym_app_to_background();
++        to &= ~Qt::WindowMinimized;
++    }
++    const Qt::WindowStates old = std::exchange(state, to);
++    if (!framed())
++        qsym_window_frame(native, 0, nullptr, 0);
++    if (visible && (old ^ to) & Qt::WindowFullScreen)
++        qsym_app_furniture(!(to & Qt::WindowFullScreen));       // (its new client area comes back through onScreen)
++    if (state & (Qt::WindowMaximized | Qt::WindowFullScreen))
++        applyState();
++    else if (old != to)
++        setGeometry(normalGeometry);
++    if (old != to)
++        QWindowSystemInterface::handleWindowStateChanged(window(), to, int(old));
++}
++
++void QPhorepocWindow::setWindowTitle(const QString &text)
++{
++    title = text;
++    if (framed())
++        qsym_window_frame(native, 1, reinterpret_cast<const unsigned short *>(title.utf16()), int(title.size()));
++    else if (focused)
++        showTitle();
++}
++
++// The status area has the title of the main window that has the focus
++void QPhorepocWindow::showTitle()
++{
++    if (window()->type() != Qt::Window)
++        return;
++    const QString text = title.isEmpty() ? QGuiApplication::applicationDisplayName() : title;
++    qsym_app_title(reinterpret_cast<const unsigned short *>(text.utf16()), int(text.size()));
++}
++
++void QPhorepocWindow::setFocused(bool on)
++{
++    focused = on;
++    if (on)
++        showTitle();
++}
++
++// Dialogs and tool windows lie above others: a line around them and their title, as nothing else tells them apart
++bool QPhorepocWindow::framed() const
++{
++    const Qt::WindowType type = window()->type();
++    return (type == Qt::Dialog || type == Qt::Sheet || type == Qt::Tool) && !(window()->flags() & Qt::FramelessWindowHint)
++            && !(state & (Qt::WindowMaximized | Qt::WindowFullScreen));
++}
++
++QMargins QPhorepocWindow::frameMargins() const
++{
++    if (!framed())
++        return QMargins();
++    int border;
++    const int title = qsym_frame_metrics(&border);
++    return QMargins(border, title, border, border);
++}
++
++void QPhorepocWindow::setVisible(bool on)
++{
++    if (on == visible)
++        return;
++    visible = on;
++    if (state & Qt::WindowFullScreen)
++        qsym_app_furniture(!on);
++    if (on)
++        qsym_window_visible(native, 1);
++    QWindowSystemInterface::handleExposeEvent(window(), on ? QRegion(QRect(QPoint(), geometry().size())) : QRegion());
++    if (!on)
++        qsym_window_visible(native, 0);
++}
++
++// ---- backing store
++
++QPhorepocBackingStore::~QPhorepocBackingStore()
++{
++    drop();
++}
++
++void QPhorepocBackingStore::drop()
++{
++    if (bitmaps[0]) {
++        if (auto *w = static_cast<QPhorepocWindow *>(window()->handle()))
++            qsym_window_show(w->nativeWindow(), nullptr, nullptr, 0);
++    }
++    for (qsym_bitmap *&b : bitmaps) {
++        if (b)
++            qsym_bitmap_delete(b);
++        b = nullptr;
++    }
++    shown = false;
++    painted = QRegion();
++}
++
++void QPhorepocBackingStore::resize(const QSize &newSize, const QRegion &)
++{
++    if (newSize == size && bitmaps[0])
++        return;
++    drop();
++    size = newSize;
++    image = QImage();
++    if (size.isEmpty())
++        return;
++    alpha = window()->format().alphaBufferSize() > 0;
++    static const bool two = qEnvironmentVariableIntValue("QT_QPA_PHOREPOC_BITMAPS") == 2;
++    count = two ? 2 : 1;
++    for (int i = 0; i < count; ++i) {
++        int error;
++        bitmaps[i] = qsym_bitmap_new(size.width(), size.height(), alpha, &error);
++        if (!bitmaps[i]) {
++            qWarning("qphorepoc: no bitmap of %d x %d: error %d", size.width(), size.height(), error);
++            drop();
++            return;
++        }
++    }
++}
++
++void QPhorepocBackingStore::beginPaint(const QRegion &region)
++{
++    if (!bitmaps[0])
++        return;                                 // (reported by resize; painting then goes to a null image)
++    int stride;
++    if (shown && count == 2) {
++        const int next = 1 - current;
++        const QRegion missing = painted - region;       // (what is painted now needs no copy)
++        const auto *from = static_cast<const uchar *>(qsym_bitmap_begin(bitmaps[current], &stride));
++        auto *to = static_cast<uchar *>(qsym_bitmap_begin(bitmaps[next], &stride));
++        for (const QRect &r : missing.intersected(QRect(QPoint(), size))) {
++            for (int y = r.top(); y <= r.bottom(); ++y) {
++                const qsizetype at = qsizetype(y) * stride + r.left() * 4;
++                memcpy(to + at, from + at, size_t(r.width()) * 4);
++            }
++        }
++        qsym_bitmap_end(bitmaps[next]);
++        qsym_bitmap_end(bitmaps[current]);
++        current = next;
++        shown = false;
++        painted = QRegion();
++    }
++    painted += region;
++    void *bits = qsym_bitmap_begin(bitmaps[current], &stride);
++    image = QImage(static_cast<uchar *>(bits), size.width(), size.height(), stride,
++                   alpha ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
++    if (alpha) {
++        for (const QRect &r : region.intersected(image.rect())) {
++            for (int y = r.top(); y <= r.bottom(); ++y)
++                memset(static_cast<uchar *>(bits) + qsizetype(y) * stride + r.left() * 4, 0, size_t(r.width()) * 4);
++        }
++    }
++}
++
++void QPhorepocBackingStore::endPaint()
++{
++    if (bitmaps[0])
++        qsym_bitmap_end(bitmaps[current]);
++}
++
++void QPhorepocBackingStore::flush(QWindow *target, const QRegion &region, const QPoint &offset)
++{
++    auto *w = static_cast<QPhorepocWindow *>(target->handle());
++    if (!w || !bitmaps[0])
++        return;
++    if (target != window() || !offset.isNull()) {
++        qWarning("qphorepoc: flush of a native child window is not implemented");
++        return;
++    }
++    QVarLengthArray<qsym_rect, 8> rects;
++    if (region.rectCount() <= 8) {
++        for (const QRect &r : region)
++            rects.append(toNative(r));
++    } else {
++        rects.append(toNative(region.boundingRect()));
++    }
++    qsym_window_show(w->nativeWindow(), bitmaps[current], rects.constData(), int(rects.size()));
++    shown = true;
++}
++
++QImage QPhorepocBackingStore::toImage() const
++{
++    if (!bitmaps[0])
++        return QImage();
++    int stride;
++    const void *bits = qsym_bitmap_begin(bitmaps[current], &stride);
++    const QImage r = QImage(static_cast<const uchar *>(bits), size.width(), size.height(), stride,
++                            alpha ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32).copy();
++    qsym_bitmap_end(bitmaps[current]);
++    return r;
++}
++
++// ---- fonts and theme
++
++// ascent + descent of a font file for a size of 1 (tables head and hhea), 0 if it has none
++static qreal lineOf(const QString &fileName)
++{
++    QFile file(fileName);
++    if (!file.open(QIODevice::ReadOnly))
++        return 0;
++    const auto at = [&file](qint64 pos, qsizetype n) {
++        QByteArray b;
++        if (file.seek(pos))
++            b = file.read(n);
++        b.resize(n, 0);
++        return b;
++    };
++    const auto u16 = [](const QByteArray &b, int i) { return qFromBigEndian<quint16>(b.constData() + i); };
++    const auto u32 = [](const QByteArray &b, int i) { return qFromBigEndian<quint32>(b.constData() + i); };
++    QByteArray h = at(0, 16);
++    qint64 base = 0;
++    if (h.startsWith("ttcf")) {
++        base = u32(h, 12);
++        h = at(base, 16);
++    }
++    const int count = u16(h, 4);
++    const QByteArray dir = at(base + 12, qsizetype(count) * 16);
++    int em = 0, ascent = 0, descent = 0;
++    for (int i = 0; i < count; ++i) {
++        const QByteArrayView tag = QByteArrayView(dir).sliced(qsizetype(i) * 16, 4);
++        const qint64 table = u32(dir, i * 16 + 8);
++        if (tag == "head")
++            em = u16(at(table, 20), 18);
++        if (tag == "hhea") {
++            const QByteArray t = at(table, 8);
++            ascent = qint16(u16(t, 4));
++            descent = -qint16(u16(t, 6));
++        }
++    }
++    return em > 0 ? qreal(ascent + descent) / em : 0;
++}
++
++void QPhorepocFontDatabase::populateFontDatabase()
++{
++    static const QString filters[] = { u"*.ttf"_s, u"*.ttc"_s, u"*.otf"_s };
++    lines.clear();
++    for (const char *dir : { "Z:/resource/fonts", "C:/resource/fonts" }) {      // where the font server takes them from
++        const auto list = QDir(QLatin1StringView(dir)).entryInfoList(QStringList::fromReadOnlyData(filters), QDir::Files);
++        for (const QFileInfo &f : list) {
++            const QStringList families = addTTFile(QByteArray(), QFile::encodeName(f.absoluteFilePath()));
++            const qreal line = lineOf(f.absoluteFilePath());
++            for (const QString &family : families)
++                lines.insert(family, line);
++        }
++    }
++    if (lines.isEmpty())
++        qWarning("qphorepoc: no font files in \\resource\\fonts");
++}
++
++// The user interface's font: the same family when its file is there, and the same height. This runs while Qt holds the lock of the
++// application font: nothing here may ask for a font's metrics or for the application's font.
++QFont QPhorepocFontDatabase::defaultFont() const
++{
++    unsigned short name[64];
++    int height = 0;
++    const int n = qsym_app_font(name, int(std::size(name)), &height);
++    QString family = n > 0 ? QString::fromUtf16(reinterpret_cast<const char16_t *>(name), n) : QString();
++    if (lines.isEmpty())
++        QFontDatabase::families();              // fills the database
++    if (!lines.contains(family) && !lines.isEmpty()) {
++        const QString wanted = std::exchange(family, lines.firstKey());
++        for (auto it = lines.cbegin(); it != lines.cend(); ++it) {
++            if (it.key().contains("Sans"_L1) && !it.key().contains("Mono"_L1)) {
++                family = it.key();
++                break;
++            }
++        }
++        qInfo("qphorepoc: the user interface's font '%s' is not a font file; '%s' instead", qPrintable(wanted), qPrintable(family));
++    }
++    QFont font(family);
++    if (height > 0) {                           // what the framework calls the height is ascent + descent
++        const qreal line = lines.value(family);
++        font.setPixelSize(qMax(6, line > 0 ? qRound(height / line) : height));
++    }
++    return font;
++}
++
++const QFont *QPhorepocTheme::font(Font type) const
++{
++    if (type != SystemFont)
++        return nullptr;
++    if (!systemFont)
++        systemFont.emplace(fonts.defaultFont());
++    return &*systemFont;
++}
++
++// ---- colours
++
++static qreal luminance(QRgb c)
++{
++    const auto linear = [](int v) { const qreal s = v / 255.; return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4); };
++    return 0.2126 * linear(qRed(c)) + 0.7152 * linear(qGreen(c)) + 0.0722 * linear(qBlue(c));
++}
++
++// A theme's text colour is meant for its own picture behind it; where it cannot be read on the picture's mean colour: black or white
++static QColor on(QRgb back, unsigned text)
++{
++    const qreal b = luminance(back);
++    if (text) {
++        const qreal t = luminance(text);
++        if ((qMax(b, t) + 0.05) / (qMin(b, t) + 0.05) >= 2.5)
++            return QColor::fromRgb(text);
++    }
++    return b > 0.18 ? Qt::black : Qt::white;
++}
++
++static QColor between(const QColor &a, const QColor &b)
++{
++    return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2);
++}
++
++void QPhorepocTheme::read() const
++{
++    qsym_theme t;
++    qsym_theme_get(&t);
++    if (qEnvironmentVariableIsSet("QT_QPA_PHOREPOC_THEME_DEBUG"))
++        qInfo("qphorepoc: theme window %x %x, base %x %x, button %x %x, popup %x %x, highlight %x %x, link %x", t.window, t.windowText, t.base, t.text,
++              t.button, t.buttonText, t.popup, t.popupText, t.highlight, t.highlightedText, t.link);
++    const QRgb window = t.window ? t.window : 0xffefefef;       // (no skin at all: Fusion's own colours)
++    const QRgb base = t.base ? t.base : window;
++    const QRgb button = t.button ? t.button : window;
++    const QRgb popup = t.popup ? t.popup : window;
++    QPalette p(QColor::fromRgb(button), QColor::fromRgb(window));
++    const QColor windowText = on(window, t.windowText), text = on(base, t.text), buttonText = on(button, t.buttonText);
++    p.setColor(QPalette::WindowText, windowText);
++    p.setColor(QPalette::Base, QColor::fromRgb(base));
++    p.setColor(QPalette::AlternateBase, between(QColor::fromRgb(base), QColor::fromRgb(window)));
++    p.setColor(QPalette::Text, text);
++    p.setColor(QPalette::PlaceholderText, between(text, QColor::fromRgb(base)));
++    p.setColor(QPalette::ButtonText, buttonText);
++    if (t.highlight) {
++        p.setColor(QPalette::Highlight, QColor::fromRgb(t.highlight));
++        p.setColor(QPalette::HighlightedText, on(t.highlight, t.highlightedText));
++        p.setColor(QPalette::Accent, QColor::fromRgb(t.highlight));
++    }
++    if (t.link)
++        p.setColor(QPalette::Link, on(window, t.link));
++    p.setColor(QPalette::ToolTipBase, QColor::fromRgb(popup));
++    p.setColor(QPalette::ToolTipText, on(popup, t.popupText));
++    p.setColor(QPalette::Disabled, QPalette::WindowText, between(windowText, QColor::fromRgb(window)));
++    p.setColor(QPalette::Disabled, QPalette::Text, between(text, QColor::fromRgb(base)));
++    p.setColor(QPalette::Disabled, QPalette::ButtonText, between(buttonText, QColor::fromRgb(button)));
++    toolTipPalette = p;
++    toolTipPalette.setColor(QPalette::Window, QColor::fromRgb(popup));
++    toolTipPalette.setColor(QPalette::WindowText, on(popup, t.popupText));
++    systemPalette = p;
++    qsym_theme_frame(popup, on(popup, t.popupText).rgb());
++}
++
++const QPalette *QPhorepocTheme::palette(Palette type) const
++{
++    if (type != SystemPalette && type != ToolTipPalette)
++        return nullptr;
++    if (!systemPalette)
++        read();
++    return type == SystemPalette ? &*systemPalette : &toolTipPalette;
++}
++
++void QPhorepocTheme::changed()
++{
++    systemFont.reset();
++    systemPalette.reset();
++}
++
++Qt::ColorScheme QPhorepocTheme::colorScheme() const
++{
++    return palette(SystemPalette)->window().color().lightness() < 128 ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
++}
++
++QVariant QPhorepocTheme::themeHint(ThemeHint hint) const
++{
++    switch (hint) {
++    case PasswordMaskCharacter: {               // one that the font has
++        const QFontMetrics m(QGuiApplication::font());
++        for (char16_t c : { u'\u25cf', u'\u2022' }) {
++            if (m.inFont(c))
++                return QChar(c);
++        }
++        return QChar(u'*');
++    }
++    case StyleNames:
++        return QStringList { u"Fusion"_s };
++    default:
++        return QPlatformTheme::themeHint(hint);
++    }
++}
++
++QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.h b/src/plugins/platforms/phorepoc/qphorepocintegration.h
+new file mode 100644
+index 00000000..d0be197f
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocintegration.h
+@@ -0,0 +1,201 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPHOREPOCINTEGRATION_H
++#define QPHOREPOCINTEGRATION_H
++
++#include "qphorepocnative.h"
++
++#include <qpa/qplatformbackingstore.h>
++#include <qpa/qplatformintegration.h>
++#include <qpa/qplatformscreen.h>
++#include <qpa/qplatformtheme.h>
++#include <qpa/qplatformwindow.h>
++#include <qpa/qwindowsysteminterface.h>
++#include <QtGui/private/qfreetypefontdatabase_p.h>
++#include <QtGui/qimage.h>
++#include <QtGui/qpointingdevice.h>
++#include <QtCore/qhash.h>
++#include <QtCore/qmap.h>
++
++#include <memory>
++#include <optional>
++
++QT_BEGIN_NAMESPACE
++
++inline QRect fromNative(const qsym_rect &r) { return QRect(r.x, r.y, r.w, r.h); }
++inline qsym_rect toNative(const QRect &r) { return { r.x(), r.y(), r.width(), r.height() }; }
++
++class QPhorepocScreen : public QPlatformScreen
++{
++public:
++    QPhorepocScreen() { qsym_screen_get(&s); }
++    bool update();                              // true: something has changed
++
++    QRect geometry() const override { return fromNative(s.geometry); }
++    QRect availableGeometry() const override { return fromNative(s.client); }
++    int depth() const override { return s.depth; }
++    QImage::Format format() const override { return QImage::Format_RGB32; }
++    int maxPointers() const { return s.maxPointers; }
++    QSizeF physicalSize() const override { return QSizeF(s.widthMicrometres, s.heightMicrometres) / 1000; }
++
++private:
++    qsym_screen s;
++};
++
++class QPhorepocBackingStore;
++class QPhorepocClipboard;
++class QPhorepocInputContext;
++
++class QPhorepocWindow : public QPlatformWindow
++{
++public:
++    explicit QPhorepocWindow(QWindow *window);
++    ~QPhorepocWindow() override;
++
++    void initialize() override;
++    void setGeometry(const QRect &rect) override;
++    void setVisible(bool visible) override;
++    void setWindowState(Qt::WindowStates state) override;
++    void setWindowTitle(const QString &title) override;
++    QMargins frameMargins() const override;
++    void propagateSizeHints() override {}       // sizes are the application's own matter: nobody resizes a window by hand
++    void raise() override { qsym_window_raise(native, 1); }
++    void lower() override { qsym_window_raise(native, 0); }
++    void requestActivateWindow() override { qsym_window_activate(native); }
++    // No grabs over the borders of the application. Within it Qt itself directs keys and pointer events to an open popup.
++    bool setKeyboardGrabEnabled(bool) override { return false; }
++    bool setMouseGrabEnabled(bool) override { return false; }
++    bool isExposed() const override { return visible; }
++    bool isActive() const override { return focused; }
++    WId winId() const override { return WId(native); }
++
++    void screenChanged();                       // the framework gives the application another area
++    void setFocused(bool on);
++    qsym_window *nativeWindow() const { return native; }
++    bool hasAlpha() const { return alpha; }
++
++private:
++    void applyState();
++    void showTitle();
++    bool framed() const;
++
++    qsym_window *native = nullptr;
++    Qt::WindowStates state = Qt::WindowNoState;
++    QRect normalGeometry;
++    QString title;
++    bool visible = false;
++    bool focused = false;
++    bool alpha = false;
++};
++
++// The window's content is a bitmap of the font and bitmap server; the window server shows it like that of any other application. It keeps
++// a reference, not a copy, and reads the bitmap when it composes the screen: a frame can be half painted when that happens. With
++// QT_QPA_PHOREPOC_BITMAPS=2 there are two, one is shown while the other is painted; no benefit was measured, so one is the default.
++class QPhorepocBackingStore : public QPlatformBackingStore
++{
++public:
++    explicit QPhorepocBackingStore(QWindow *window) : QPlatformBackingStore(window) {}
++    ~QPhorepocBackingStore() override;
++
++    QPaintDevice *paintDevice() override { return &image; }
++    void beginPaint(const QRegion &region) override;
++    void endPaint() override;
++    void flush(QWindow *window, const QRegion &region, const QPoint &offset) override;
++    void resize(const QSize &size, const QRegion &staticContents) override;
++    QImage toImage() const override;
++
++private:
++    void drop();
++
++    qsym_bitmap *bitmaps[2] = {};
++    int count = 1;
++    int current = 0;                            // the one that is painted, or was last
++    bool shown = false;                         // the current one is on the screen
++    QRegion painted;                            // in it, since the change: what the other one does not have yet
++    QImage image;                               // the current bitmap's pixels while painting
++    QSize size;
++    bool alpha = false;
++};
++
++class QPhorepocFontDatabase : public QFreeTypeFontDatabase
++{
++public:
++    void populateFontDatabase() override;
++    QFont defaultFont() const override;
++
++private:
++    QMap<QString, qreal> lines;                 // families and their ascent + descent for a size of 1
++};
++
++class QPhorepocTheme : public QPlatformTheme
++{
++public:
++    explicit QPhorepocTheme(const QPhorepocFontDatabase &db) : fonts(db) {}
++    const QFont *font(Font type) const override;
++    const QPalette *palette(Palette type) const override;
++    Qt::ColorScheme colorScheme() const override;
++    void changed();                             // the framework says so: everything is read again when it is asked for
++    QVariant themeHint(ThemeHint hint) const override;
++
++private:
++    const QPhorepocFontDatabase &fonts;
++    void read() const;
++
++    mutable std::optional<QFont> systemFont;
++    mutable std::optional<QPalette> systemPalette;
++    mutable QPalette toolTipPalette;
++};
++
++class QPhorepocIntegration : public QPlatformIntegration
++{
++public:
++    QPhorepocIntegration();
++    ~QPhorepocIntegration() override;
++
++    bool hasCapability(Capability cap) const override;
++    void initialize() override;
++    void destroy() override;
++    QPlatformWindow *createPlatformWindow(QWindow *window) const override;
++    QPlatformBackingStore *createPlatformBackingStore(QWindow *window) const override;
++    QAbstractEventDispatcher *createEventDispatcher() const override;
++    QPlatformFontDatabase *fontDatabase() const override { return &fonts; }
++    QStringList themeNames() const override { return { QStringLiteral("phorepoc") }; }
++    QPlatformTheme *createPlatformTheme(const QString &name) const override;
++    QPlatformInputContext *inputContext() const override;
++    QPlatformClipboard *clipboard() const override;
++    QVariant styleHint(StyleHint hint) const override;
++    Qt::WindowState defaultWindowState(Qt::WindowFlags flags) const override;
++    Qt::KeyboardModifiers queryKeyboardModifiers() const override { return modifiers; }
++    void beep() const override { qsym_app_beep(); }
++
++    static QPhorepocIntegration *instance() { return self; }
++    QPhorepocScreen *screen() const { return theScreen; }
++    QList<QPhorepocWindow *> &windows() const { return allWindows; }
++
++private:
++    static void onKey(void *window, int press, int key, unsigned character, unsigned scan, unsigned modifiers, int repeats);
++    static void onPointer(void *window, int id, int type, int button, int x, int y, unsigned modifiers);
++    static void onMouse(QWindow *window, int type, int button, QPointF at);
++    static void onTheme();
++    static void onFocus(void *window, int focused);
++    static void onScreen();
++    static void onForeground(int foreground);
++    static void onQuit(int window);
++
++    static QPhorepocIntegration *self;
++    QPhorepocScreen *theScreen = nullptr;
++    std::unique_ptr<QPointingDevice> touch;
++    std::unique_ptr<QPhorepocInputContext> input;
++    std::unique_ptr<QPhorepocClipboard> board;
++    mutable QPhorepocTheme *theme = nullptr;     // Qt's
++    Qt::MouseButtons buttons;
++    QHash<int, QPointF> touches;                // the points that are down
++    Qt::KeyboardModifiers modifiers;
++    mutable QPhorepocFontDatabase fonts;
++    mutable QList<QPhorepocWindow *> allWindows;
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/plugins/platforms/phorepoc/qphorepocnative.h b/src/plugins/platforms/phorepoc/qphorepocnative.h
+new file mode 100644
+index 00000000..12af44a2
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocnative.h
+@@ -0,0 +1,120 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPHOREPOCNATIVE_H
++#define QPHOREPOCNATIVE_H
++
++// The application framework (Uikon, the control environment, the window server) behind a plain C interface: its headers and those of the
++// C library, over which Qt is compiled, cannot meet in one file. Implemented in qphorepocnative_phorepoc.cpp.
++// Rectangles are x, y, width, height in pixels of the screen. Functions that return int give 0 or a negative system error.
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct qsym_rect { int x, y, w, h; };
++struct qsym_screen
++{
++    qsym_rect geometry;         // the whole screen
++    qsym_rect client;           // without the status area and the softkeys
++    int widthMicrometres, heightMicrometres;
++    int depth;
++    int maxPointers;            // fingers at a time
++};
++
++enum qsym_key {                 // 0 = a character
++    QSYM_KEY_NONE, QSYM_KEY_LEFT, QSYM_KEY_RIGHT, QSYM_KEY_UP, QSYM_KEY_DOWN, QSYM_KEY_HOME, QSYM_KEY_END, QSYM_KEY_PAGE_UP,
++    QSYM_KEY_PAGE_DOWN, QSYM_KEY_INSERT, QSYM_KEY_DELETE, QSYM_KEY_BACKSPACE, QSYM_KEY_TAB, QSYM_KEY_ENTER, QSYM_KEY_ESCAPE,
++    QSYM_KEY_SELECT, QSYM_KEY_SHIFT, QSYM_KEY_CONTROL, QSYM_KEY_ALT, QSYM_KEY_META, QSYM_KEY_CAPS_LOCK, QSYM_KEY_MENU, QSYM_KEY_F1
++};
++enum { QSYM_MOD_SHIFT = 1, QSYM_MOD_CONTROL = 2, QSYM_MOD_ALT = 4, QSYM_MOD_META = 8, QSYM_MOD_KEYPAD = 16 };
++enum qsym_pointer { QSYM_POINTER_DOWN, QSYM_POINTER_MOVE, QSYM_POINTER_UP, QSYM_POINTER_ENTER, QSYM_POINTER_LEAVE };
++enum { QSYM_MOUSE = -1 };      // the id of a pointer that is a mouse: it has buttons, 1 left, 2 middle, 3 right, and moves without one, too
++enum { QSYM_WINDOW_ALPHA = 1, QSYM_WINDOW_POPUP = 2 };      // of qsym_window_new
++
++// called in the thread of the application, from its active scheduler
++struct qsym_events
++{
++    void (*key)(void *window, int press, int key, unsigned character, unsigned scan, unsigned modifiers, int repeats);
++    void (*pointer)(void *window, int id, int type, int button, int x, int y, unsigned modifiers);  // on the screen
++    void (*focus)(void *window, int focused);
++    void (*screen)(void);                                   // qsym_screen_get gives something else than before
++    void (*foreground)(int foreground);
++    void (*theme)(void);                                    // the theme, its colours or the fonts are others than before
++    void (*quit)(int window);                               // the softkey (1: only the window with the focus) or the system ends the application
++};
++
++int qsym_app_start(const struct qsym_events *events);       // constructs the application in this thread
++void qsym_app_stop(void);
++void qsym_app_furniture(int visible);                       // status area and softkeys, for a window over the whole screen
++void qsym_app_title(const unsigned short *text, int length);
++void qsym_app_to_background(void);
++int qsym_app_font(unsigned short *family, int max, int *pixels);    // of the user interface; the length of the family's name
++void qsym_app_beep(void);
++
++struct qsym_theme               // colours, 0xffRRGGBB; 0 = the theme has none
++{
++    unsigned window, windowText, base, text, button, buttonText, popup, popupText, highlight, highlightedText, link;
++};
++void qsym_theme_get(struct qsym_theme *theme);
++void qsym_theme_frame(unsigned back, unsigned text);        // the colours of the frame around dialogs (qsym_window_frame)
++
++// Text input. The front end processor (FEP) of the system sees one editor. These are its questions and orders; positions count in the
++// text around the cursor, with the inline text (what the FEP is still composing) in it.
++enum
++{
++    QSYM_TEXT_HIDDEN = 1, QSYM_TEXT_NO_AUTO_UPPER = 2, QSYM_TEXT_NUMBERS = 4, QSYM_TEXT_UPPER = 8, QSYM_TEXT_LOWER = 0x10,
++    QSYM_TEXT_NO_PREDICTION = 0x20, QSYM_TEXT_NUMBERS_ONLY = 0x40, QSYM_TEXT_FORMATTED = 0x80, QSYM_TEXT_PHONE = 0x100,
++    QSYM_TEXT_UPPER_ONLY = 0x200, QSYM_TEXT_LOWER_ONLY = 0x400, QSYM_TEXT_EMAIL = 0x800, QSYM_TEXT_URL = 0x1000
++};
++enum qsym_edit { QSYM_EDIT_CUT, QSYM_EDIT_COPY, QSYM_EDIT_PASTE, QSYM_EDIT_UNDO };
++struct qsym_text_format { int from, count, underline; unsigned foreground, background; };   // colours as above
++struct qsym_editor
++{
++    int (*length)(void);
++    int (*maximum)(void);
++    void (*selection)(int *cursor, int *anchor);
++    int (*text)(int from, int count, unsigned short *to);   // the characters given
++    void (*caret)(int *x, int *baseline, int *height, int *ascent);                         // on the screen
++    void (*select)(int cursor, int anchor);
++    void (*preedit)(const unsigned short *text, int length, int cursor, int cursorVisible, int first, const struct qsym_text_format *formats, int count);
++    void (*commit)(void);                                   // the inline text becomes text
++    void (*cancel)(void);                                   // it goes away
++    int (*can)(int edit);
++    void (*edit)(int edit);
++    void (*panel)(void);                                    // qsym_text_panel_visible may be another than before
++};
++int qsym_text_start(const struct qsym_editor *editor);
++void qsym_text_stop(void);
++void qsym_text_focus(int on, unsigned hints, int other);    // something that takes text has the focus, what text, and if it is another than before
++void qsym_text_changed(void);                               // the text or the cursor changed, not by the FEP
++void qsym_text_cancel(void);                                // the FEP forgets its inline text; nothing is called for that
++void qsym_text_panel(int show);                             // the on-screen input
++int qsym_text_panel_visible(void);
++
++int qsym_clipboard_set(const unsigned short *text, int length);                             // plain text; 0 = clear
++int qsym_clipboard_get(void (*take)(void *to, const unsigned short *text, int length), void *to);
++void qsym_screen_get(struct qsym_screen *screen);
++
++typedef struct qsym_window qsym_window;
++qsym_window *qsym_window_new(void *cookie, unsigned flags, int *error);
++void qsym_window_delete(qsym_window *w);
++void qsym_window_geometry(qsym_window *w, const struct qsym_rect *r);       // of the content; a frame is around it
++int qsym_frame_metrics(int *border);                        // the height of a frame's title, and its width at the other sides
++void qsym_window_frame(qsym_window *w, int on, const unsigned short *title, int length);
++void qsym_window_visible(qsym_window *w, int visible);
++void qsym_window_raise(qsym_window *w, int raise);          // 0 = behind the application's other windows
++void qsym_window_activate(qsym_window *w);
++
++// a bitmap of the font and bitmap server, 32 bits a pixel; the window server reads it itself, without a copy through its command buffer
++typedef struct qsym_bitmap qsym_bitmap;
++qsym_bitmap *qsym_bitmap_new(int w, int h, int alpha, int *error);
++void qsym_bitmap_delete(qsym_bitmap *b);
++void *qsym_bitmap_begin(qsym_bitmap *b, int *stride);       // the pixels, until qsym_bitmap_end
++void qsym_bitmap_end(qsym_bitmap *b);
++void qsym_window_show(qsym_window *w, qsym_bitmap *b, const struct qsym_rect *r, int count);  // from now on the window's content; r = what changed
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
+new file mode 100644
+index 00000000..3e8219b8
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
+@@ -0,0 +1,587 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++// Native Symbian C++ (compiled by QT_PHOREPOC_NATIVE_CXX, see CMakeLists.txt). Functions that can leave are trapped at the C interface.
++
++#include <e32base.h>
++#include <e32debug.h>
++#include <e32keys.h>
++#include <hal.h>
++#include <w32std.h>
++#include <fbs.h>
++#include <coemain.h>
++#include <coecntrl.h>
++#include <eikenv.h>
++#include <eikappui.h>
++#include <eikbtgpc.h>
++#include <eikspane.h>
++#include <eikdoc.h>
++#include <apacmdln.h>
++#include <apgwgnam.h>
++#include <aknapp.h>
++#include <akndoc.h>
++#include <aknappui.h>
++#include <akntitle.h>
++#include <avkon.hrh>
++#include <avkon.rsg>
++
++#include <aknsconstants.h>
++#include <eikdef.h>
++#include <coeinput.h>
++
++#include "qphorepocnative.h"
++#include "qphorepoctext_p.h"
++
++static qsym_events TheEvents;
++static class CQtAppUi* TheUi;
++static TTrapHandler* TheFrameworkTrap;
++static TBool HasMouse;
++static TRgb FrameBack = KRgbBlack, FrameText = KRgbWhite;
++
++static void SetRect(qsym_rect& aTo, const TRect& aFrom)
++	{
++	aTo.x = aFrom.iTl.iX;
++	aTo.y = aFrom.iTl.iY;
++	aTo.w = aFrom.Width();
++	aTo.h = aFrom.Height();
++	}
++
++// ---- application, document, user interface
++
++class CQtAppUi : public CAknAppUi
++	{
++public:
++	void ConstructL()
++		{
++		TheUi = this;
++		iEikonEnv->DisableExitChecks(ETrue);			// (objects with static storage are still alive when the environment goes)
++		// no resource file of its own: the framework makes the status pane, and we the softkeys
++		BaseConstructL(ENoAppResourceFile | ENonStandardResourceFile | EAknEnableSkin | EAknTouchCompatible | EAknSingleClickCompatible);
++		CEikButtonGroupContainer* cba = CEikButtonGroupContainer::NewL(CEikButtonGroupContainer::ECba,
++			CEikButtonGroupContainer::EHorizontal, this, R_AVKON_SOFTKEYS_EXIT);
++		CEikButtonGroupContainer* old = iEikonEnv->AppUiFactory()->SwapButtonGroup(cba);
++		if (old != cba)
++			delete old;
++		}
++	~CQtAppUi() { TheUi = 0; }
++	void Furniture(TBool aVisible)
++		{
++		if (CEikStatusPane* pane = iEikonEnv->AppUiFactory()->StatusPane())
++			pane->MakeVisible(aVisible);
++		if (CEikButtonGroupContainer* cba = iEikonEnv->AppUiFactory()->Cba())
++			cba->MakeVisible(aVisible);
++		}
++	void TitleL(const TDesC& aText)
++		{
++		CEikStatusPane* pane = iEikonEnv->AppUiFactory()->StatusPane();
++		const TUid id = TUid::Uid(EEikStatusPaneUidTitle);
++		if (pane && pane->PaneCapabilities(id).IsPresent())
++			static_cast<CAknTitlePane*>(pane->ControlL(id))->SetTextL(aText);
++		CApaWindowGroupName* name = CApaWindowGroupName::NewLC(iCoeEnv->WsSession(), iCoeEnv->RootWin().Identifier());
++		name->SetCaptionL(aText);
++		name->SetWindowGroupName(iCoeEnv->RootWin());
++		CleanupStack::PopAndDestroy(name);
++		}
++	void Offer(CCoeControl* aControl, TBool aPopup)
++		{
++		RemoveFromStack(aControl);
++		TRAP_IGNORE(AddToStackL(aControl, ECoeStackPriorityDefault, aPopup ? ECoeStackFlagRefusesFocus : ECoeStackFlagStandard));
++		}
++	void Withdraw(CCoeControl* aControl) { RemoveFromStack(aControl); }
++	void HandleWsEventL(const TWsEvent& aEvent, CCoeControl* aDestination);
++private:
++	void HandleCommandL(TInt aCommand)
++		{
++		const TBool softkey = aCommand == EAknSoftkeyBack || aCommand == EAknSoftkeyExit;	// (R_AVKON_SOFTKEYS_EXIT sends "back")
++		if ((aCommand == EEikCmdExit || softkey) && TheEvents.quit)
++			(*TheEvents.quit)(softkey);
++		}
++	void HandleResourceChangeL(TInt aType)
++		{
++		CAknAppUi::HandleResourceChangeL(aType);
++		if (TheEvents.theme && (aType == KAknsMessageSkinChange || aType == KEikMessageColorSchemeChange || aType == KEikMessageFontChange))
++			(*TheEvents.theme)();
++		if (TheEvents.screen)
++			(*TheEvents.screen)();
++		}
++	void HandleStatusPaneSizeChange()
++		{
++		CAknAppUi::HandleStatusPaneSizeChange();
++		if (TheEvents.screen)
++			(*TheEvents.screen)();
++		}
++	void HandleForegroundEventL(TBool aForeground)
++		{
++		CAknAppUi::HandleForegroundEventL(aForeground);
++		if (TheEvents.foreground)
++			(*TheEvents.foreground)(aForeground);
++		}
++	};
++
++class CQtDocument : public CAknDocument
++	{
++public:
++	CQtDocument(CEikApplication& aApp) : CAknDocument(aApp) {}
++private:
++	CEikAppUi* CreateAppUiL() { return new (ELeave) CQtAppUi; }
++	CFileStore* OpenFileL(TBool, const TDesC&, RFs&) { return 0; }		// (documents are the program's own matter: its arguments)
++	};
++
++class CQtApplication : public CAknApplication
++	{
++private:
++	TUid AppDllUid() const { return RProcess().Type()[2]; }
++	TFileName ResourceFileName() const { return KNullDesC(); }
++	void PreDocConstructL()
++		{
++		// leaves for a program without a registration resource, which can be started all the same
++		TRAPD(r, CAknApplication::PreDocConstructL());
++		if (r != KErrNone)
++			{
++			if (!iCapabilityBuf)
++				iCapabilityBuf = new (ELeave) TApaAppCapabilityBuf();
++			TParsePtrC name(RProcess().FileName());
++			iCaption = name.Name().Left(iCaption.MaxLength());
++			}
++		}
++	CApaDocument* CreateDocumentL() { return new (ELeave) CQtDocument(*this); }
++	};
++
++MObjectProvider* QSymObjects() { return TheUi; }
++
++static CApaApplication* NewQtApplication() { return new CQtApplication; }
++
++static void StartL(CEikonEnv* aEnv)
++	{
++	CApaCommandLine* line = 0;
++	User::LeaveIfError(CApaCommandLine::GetCommandLineFromProcessEnvironment(line));
++	CleanupStack::PushL(line);
++	aEnv->ConstructAppFromCommandLineL(TApaApplicationFactory(NewQtApplication), *line);
++	CleanupStack::PopAndDestroy(line);
++	}
++
++// ---- windows
++
++struct qsym_bitmap
++	{
++	CFbsBitmap iBitmap;
++	};
++
++struct qsym_window : public CCoeControl
++	{
++public:
++	void ConstructL(void* aCookie, TUint aFlags)
++		{
++		iCookie = aCookie;
++		iFlags = aFlags;
++		CreateWindowL();
++		RWindow& w = Window();
++		if (aFlags & QSYM_WINDOW_ALPHA)
++			{
++			w.SetRequiredDisplayMode(EColor16MAP);
++			if (w.SetTransparencyAlphaChannel() == KErrNone)
++				w.SetBackgroundColor(TRgb(0, 0, 0, 0));
++			}
++		else
++			w.SetBackgroundColor();						// the content covers all of it: nothing is cleared before it is drawn
++		EnableDragEvents();
++		SetAllowStrayPointers();					// or nothing arrives but what follows a press of the first button: no other button, no move
++		if (HasMouse)
++			w.PointerFilter(EPointerFilterMove | EPointerFilterEnterExit, 0);	// (a filter keeps events away)
++		w.SetPointerGrab(ETrue);						// a drag that leaves the window still belongs to it
++		if (aFlags & QSYM_WINDOW_POPUP)
++			w.SetOrdinalPosition(0);
++		MakeVisible(EFalse);
++		ActivateL();
++		}
++	~qsym_window()
++		{
++		if (TheUi)
++			TheUi->Withdraw(this);
++		}
++	void Show(qsym_bitmap* aBitmap, const qsym_rect* aRects, TInt aCount)
++		{
++		iBitmap = aBitmap;
++		if (!iBitmap || !IsVisible())
++			return;
++		const TPoint content = Content();
++		for (TInt i = 0; i < aCount; ++i)
++			DrawNow(TRect(content + TPoint(aRects[i].x, aRects[i].y), TSize(aRects[i].w, aRects[i].h)));
++		}
++	void EnterExit(TBool aEnter)
++		{
++		const TPoint p = PositionRelativeToScreen();
++		(*TheEvents.pointer)(iCookie, QSYM_MOUSE, aEnter ? QSYM_POINTER_ENTER : QSYM_POINTER_LEAVE, 0, p.iX, p.iY, 0);
++		}
++	static TInt FrameTitle() { return CEikonEnv::Static()->TitleFont()->HeightInPixels() + 6; }
++	TPoint Content() const { return iFramed ? TPoint(EBorder, FrameTitle()) : TPoint(); }
++	void SetContentRect(const TRect& aRect)
++		{
++		TRect r(aRect);
++		if (iFramed)
++			{
++			r.iTl -= Content();
++			r.iBr += TPoint(EBorder, EBorder);
++			}
++		SetRect(r);
++		}
++	enum { EBorder = 2 };
++	TBool iFramed;
++	TBuf<80> iTitle;
++	void* iCookie;
++	TUint iFlags;
++	qsym_bitmap* iBitmap;
++	TBool iHasFocus;
++private:
++	void DrawFrame(CWindowGc& aGc, const TRect& aRect) const
++		{
++		TRect bar(Rect());
++		bar.iBr.iY = bar.iTl.iY + FrameTitle();
++		TRect inside(Rect());
++		inside.iTl += Content();
++		inside.iBr -= TPoint(EBorder, EBorder);
++		if (inside.Contains(aRect.iTl) && inside.Contains(aRect.iBr - TPoint(1, 1)))
++			return;
++		aGc.SetPenStyle(CGraphicsContext::ENullPen);
++		aGc.SetBrushStyle(CGraphicsContext::ESolidBrush);
++		aGc.SetBrushColor(FrameBack);
++		aGc.DrawRect(bar);
++		aGc.DrawRect(TRect(0, bar.iBr.iY, inside.iTl.iX, Rect().iBr.iY));
++		aGc.DrawRect(TRect(inside.iBr.iX, bar.iBr.iY, Rect().iBr.iX, Rect().iBr.iY));
++		aGc.DrawRect(TRect(inside.iTl.iX, inside.iBr.iY, inside.iBr.iX, Rect().iBr.iY));
++		const CFont* f = iEikonEnv->TitleFont();
++		aGc.UseFont(f);
++		aGc.SetPenStyle(CGraphicsContext::ESolidPen);
++		aGc.SetPenColor(FrameText);
++		aGc.SetBrushStyle(CGraphicsContext::ENullBrush);
++		bar.Shrink(6, 0);
++		aGc.DrawText(iTitle, bar, 3 + f->AscentInPixels(), CGraphicsContext::ELeft);
++		aGc.DiscardFont();
++		}
++	void Draw(const TRect& aRect) const
++		{
++		CWindowGc& gc = SystemGc();
++		const TPoint content = Content();
++		if (iFramed)
++			DrawFrame(gc, aRect);
++		if (!iBitmap)
++			{
++			TRect inside(Rect());
++			inside.iTl += content;
++			if (iFramed)
++				inside.iBr -= TPoint(EBorder, EBorder);
++			inside.Intersection(aRect);
++			gc.SetBrushColor(iFlags & QSYM_WINDOW_ALPHA ? TRgb(0, 0, 0, 0) : KRgbWhite);
++			if (!inside.IsEmpty())
++				gc.Clear(inside);
++			return;
++			}
++		TRect r(aRect);
++		r.Move(-content);
++		r.Intersection(TRect(iBitmap->iBitmap.SizeInPixels()));
++		if (r.IsEmpty())
++			return;
++		if (iFlags & QSYM_WINDOW_ALPHA)
++			gc.SetDrawMode(CGraphicsContext::EDrawModeWriteAlpha);
++		gc.BitBlt(r.iTl + content, &iBitmap->iBitmap, r);
++		}
++	void FocusChanged(TDrawNow)
++		{
++		const TBool f = IsFocused();
++		if (f != iHasFocus && TheEvents.focus)
++			(*TheEvents.focus)(iCookie, f);
++		iHasFocus = f;
++		}
++	void HandlePointerEventL(const TPointerEvent& aEvent)
++		{
++		TInt type, button = 0;
++		switch (aEvent.iType)
++			{
++		case TPointerEvent::EButton1Down: type = QSYM_POINTER_DOWN; button = 1; break;
++		case TPointerEvent::EButton1Up: type = QSYM_POINTER_UP; button = 1; break;
++		case TPointerEvent::EButton2Down: type = QSYM_POINTER_DOWN; button = 2; break;
++		case TPointerEvent::EButton2Up: type = QSYM_POINTER_UP; button = 2; break;
++		case TPointerEvent::EButton3Down: type = QSYM_POINTER_DOWN; button = 3; break;
++		case TPointerEvent::EButton3Up: type = QSYM_POINTER_UP; button = 3; break;
++		case TPointerEvent::EDrag:
++		case TPointerEvent::EMove: type = QSYM_POINTER_MOVE; break;
++		default: return;								// (repeats, proximity, pressure)
++			}
++		TInt id = 0;
++		if (aEvent.IsAdvancedPointerEvent())
++			id = static_cast<const TAdvancedPointerEvent&>(aEvent).PointerNumber();
++		// The window server does not say which device a pointer event is from. It knows one kind for the machine; where that is touch, moves
++		// without a button never arrive, and only a mouse has the other buttons.
++		if (id == 0 && (HasMouse || button > 1))
++			id = QSYM_MOUSE;
++		else if (aEvent.iType == TPointerEvent::EMove)
++			return;
++		const TPoint p = aEvent.iPosition + PositionRelativeToScreen();
++		(*TheEvents.pointer)(iCookie, id, type, button, p.iX, p.iY, Modifiers(aEvent.iModifiers, 0));
++		}
++	TCoeInputCapabilities InputCapabilities() const
++		{
++		TCoeInputCapabilities c(TCoeInputCapabilities::ENone);
++		QSymTextCapabilities(c);
++		return c;
++		}
++	static TUint Modifiers(TUint aFrom, TInt aScan)
++		{
++		return (aFrom & EModifierShift ? QSYM_MOD_SHIFT : 0) | (aFrom & EModifierCtrl ? QSYM_MOD_CONTROL : 0)
++			| (aFrom & EModifierAlt ? QSYM_MOD_ALT : 0)
++			| (aScan == EStdKeyNkpEnter || (aScan >= EStdKeyNkp1 && aScan <= EStdKeyNkpFullStop) || aScan == EStdKeyNkpAsterisk
++				|| aScan == EStdKeyNkpMinus || aScan == EStdKeyNkpPlus || aScan == EStdKeyNkpForwardSlash ? QSYM_MOD_KEYPAD : 0);
++		}
++	static TInt Key(TUint aCode)
++		{
++		static const struct { TUint32 iCode; TInt iKey; } K[] =
++			{
++			{ EKeyLeftArrow, QSYM_KEY_LEFT }, { EKeyRightArrow, QSYM_KEY_RIGHT }, { EKeyUpArrow, QSYM_KEY_UP },
++			{ EKeyDownArrow, QSYM_KEY_DOWN }, { EKeyHome, QSYM_KEY_HOME }, { EKeyEnd, QSYM_KEY_END },
++			{ EKeyPageUp, QSYM_KEY_PAGE_UP }, { EKeyPageDown, QSYM_KEY_PAGE_DOWN }, { EKeyInsert, QSYM_KEY_INSERT },
++			{ EKeyDelete, QSYM_KEY_DELETE }, { EKeyBackspace, QSYM_KEY_BACKSPACE }, { EKeyTab, QSYM_KEY_TAB },
++			{ EKeyEnter, QSYM_KEY_ENTER }, { EKeyLineFeed, QSYM_KEY_ENTER }, { EKeyEscape, QSYM_KEY_ESCAPE },
++			{ EKeyDevice3, QSYM_KEY_SELECT },			// the middle of the navigation key
++			{ EKeyLeftShift, QSYM_KEY_SHIFT }, { EKeyRightShift, QSYM_KEY_SHIFT }, { EKeyLeftCtrl, QSYM_KEY_CONTROL },
++			{ EKeyRightCtrl, QSYM_KEY_CONTROL }, { EKeyLeftAlt, QSYM_KEY_ALT }, { EKeyRightAlt, QSYM_KEY_ALT },
++			{ EKeyLeftFunc, QSYM_KEY_META }, { EKeyRightFunc, QSYM_KEY_META }, { EKeyCapsLock, QSYM_KEY_CAPS_LOCK },
++			{ EKeyMenu, QSYM_KEY_MENU }
++			};
++		for (TUint i = 0; i < sizeof(K) / sizeof(K[0]); ++i)
++			if (K[i].iCode == aCode)
++				return K[i].iKey;
++		if (aCode >= EKeyF1 && aCode <= EKeyF24)
++			return QSYM_KEY_F1 + (aCode - EKeyF1);
++		return QSYM_KEY_NONE;
++		}
++	TKeyResponse OfferKeyEventL(const TKeyEvent& aEvent, TEventCode aType)
++		{
++		const TInt slot = aEvent.iScanCode & 0xff;
++		if (aType == EEventKey)
++			{
++			const TInt key = Key(aEvent.iCode);
++			if (key == QSYM_KEY_NONE && aEvent.iCode >= ENonCharacterKeyBase && aEvent.iCode < ENonCharacterKeyBase + ENonCharacterKeyCount)
++				return EKeyWasNotConsumed;				// keys of the device: the system's
++			iDown[slot] = aEvent.iCode;
++			(*TheEvents.key)(iCookie, 1, key, key ? 0 : aEvent.iCode, aEvent.iScanCode, Modifiers(aEvent.iModifiers, aEvent.iScanCode), aEvent.iRepeats);
++			return EKeyWasConsumed;
++			}
++		if (aType == EEventKeyUp && iDown[slot])
++			{
++			const TUint code = iDown[slot];
++			iDown[slot] = 0;
++			const TInt key = Key(code);
++			(*TheEvents.key)(iCookie, 0, key, key ? 0 : code, aEvent.iScanCode, Modifiers(aEvent.iModifiers, aEvent.iScanCode), 0);
++			return EKeyWasConsumed;
++			}
++		return EKeyWasNotConsumed;
++		}
++	TUint iDown[256];									// the code a key gave when it went down, by scan code
++	};
++
++// The control environment has no use for enter and exit; only the windows here ask for them
++void CQtAppUi::HandleWsEventL(const TWsEvent& aEvent, CCoeControl* aDestination)
++	{
++	if (HasMouse && aDestination && TheEvents.pointer && (aEvent.Type() == EEventPointerEnter || aEvent.Type() == EEventPointerExit))
++		static_cast<qsym_window*>(aDestination)->EnterExit(aEvent.Type() == EEventPointerEnter);
++	else
++		CAknAppUi::HandleWsEventL(aEvent, aDestination);
++	}
++
++extern "C" {
++
++int qsym_app_start(const qsym_events* aEvents)
++	{
++	TheEvents = *aEvents;
++	TMachineInfoV2Buf machine;
++	HasMouse = UserHal::MachineInfo(machine) == KErrNone && machine().iXYInputType == EXYInputMouse;
++	if (CCoeEnv::Static())
++		return KErrAlreadyExists;
++	// The environment installs its own trap handler. The one of now goes back afterwards: the code that called us is inside its TRAPs.
++	TTrapHandler* mine = User::TrapHandler();
++	CEikonEnv* env = new CEikonEnv;
++	if (!env)
++		return KErrNoMemory;
++	TRAPD(r, StartL(env));
++	if (r != KErrNone)
++		{
++		RDebug::Printf("[qphorepoc] the application framework does not start: %d", r);
++		env->DestroyEnvironment();
++		User::SetTrapHandler(mine);
++		return r;
++		}
++	TheFrameworkTrap = User::SetTrapHandler(mine);
++	if (!mine)
++		User::SetTrapHandler(TheFrameworkTrap);
++	return KErrNone;
++	}
++
++void qsym_app_stop(void)
++	{
++	CEikonEnv* env = CEikonEnv::Static();
++	if (!env)
++		return;
++	memset(&TheEvents, 0, sizeof(TheEvents));
++	User::SetTrapHandler(TheFrameworkTrap);
++	env->PrepareToExit();
++	env->DestroyEnvironment();
++	}
++
++void qsym_theme_frame(unsigned aBack, unsigned aText)
++	{
++	FrameBack = TRgb(aBack >> 16 & 0xff, aBack >> 8 & 0xff, aBack & 0xff);
++	FrameText = TRgb(aText >> 16 & 0xff, aText >> 8 & 0xff, aText & 0xff);
++	}
++
++void qsym_app_furniture(int aVisible)
++	{
++	TheUi->Furniture(aVisible);
++	}
++
++void qsym_app_title(const unsigned short* aText, int aLength)
++	{
++	TPtrC16 t(aText, aLength);
++	TRAPD(r, TheUi->TitleL(t));
++	if (r != KErrNone)
++		RDebug::Printf("[qphorepoc] title: %d", r);
++	}
++
++void qsym_app_to_background(void)
++	{
++	CCoeEnv::Static()->RootWin().SetOrdinalPosition(-1);
++	}
++
++int qsym_app_font(unsigned short* aFamily, int aMax, int* aPixels)
++	{
++	const CFont* f = CEikonEnv::Static()->NormalFont();
++	const TFontSpec s = f->FontSpecInTwips();
++	const TPtrC name = s.iTypeface.iName;
++	if (name.Length() > aMax)
++		return KErrOverflow;
++	Mem::Copy(aFamily, name.Ptr(), name.Size());
++	*aPixels = f->HeightInPixels();
++	return name.Length();
++	}
++
++void qsym_app_beep(void)
++	{
++	CEikonEnv::Static()->Beep();
++	}
++
++void qsym_screen_get(qsym_screen* aScreen)
++	{
++	CWsScreenDevice* d = CCoeEnv::Static()->ScreenDevice();
++	SetRect(aScreen->geometry, TRect(d->SizeInPixels()));
++	SetRect(aScreen->client, TheUi ? TheUi->ClientRect() : TRect(d->SizeInPixels()));
++	const TSize tw = d->SizeInTwips();
++	aScreen->widthMicrometres = (TInt)((TInt64)tw.iWidth * 25400 / KTwipsPerInch);
++	aScreen->heightMicrometres = (TInt)((TInt64)tw.iHeight * 25400 / KTwipsPerInch);
++	aScreen->depth = TDisplayModeUtils::NumDisplayModeBitsPerPixel(d->DisplayMode());
++	TInt pointers = 0;
++	aScreen->maxPointers = HAL::Get(HALData::EPointerMaxPointers, pointers) == KErrNone && pointers > 0 ? pointers : 1;
++	}
++
++qsym_window* qsym_window_new(void* aCookie, unsigned aFlags, int* aError)
++	{
++	qsym_window* w = new qsym_window;
++	TInt r = w ? KErrNone : KErrNoMemory;
++	if (w)
++		{
++		TRAP(r, w->ConstructL(aCookie, aFlags));
++		if (r != KErrNone)
++			{
++			delete w;
++			w = 0;
++			}
++		}
++	*aError = r;
++	return w;
++	}
++
++void qsym_window_delete(qsym_window* w)
++	{
++	delete w;
++	}
++
++void qsym_window_geometry(qsym_window* w, const qsym_rect* r)
++	{
++	w->SetContentRect(TRect(TPoint(r->x, r->y), TSize(r->w, r->h)));
++	}
++
++int qsym_frame_metrics(int* aBorder)
++	{
++	*aBorder = qsym_window::EBorder;
++	return qsym_window::FrameTitle();
++	}
++
++void qsym_window_frame(qsym_window* w, int aOn, const unsigned short* aTitle, int aLength)
++	{
++	w->iFramed = aOn;
++	w->iTitle = TPtrC16(aTitle, aLength).Left(w->iTitle.MaxLength());
++	if (w->IsVisible())
++		w->DrawDeferred();
++	}
++
++void qsym_window_visible(qsym_window* w, int aVisible)
++	{
++	if (aVisible)
++		{
++		w->MakeVisible(ETrue);
++		TheUi->Offer(w, w->iFlags & QSYM_WINDOW_POPUP);
++		}
++	else
++		{
++		TheUi->Withdraw(w);
++		w->MakeVisible(EFalse);
++		w->iHasFocus = EFalse;
++		}
++	}
++
++void qsym_window_raise(qsym_window* w, int aRaise)
++	{
++	w->DrawableWindow()->SetOrdinalPosition(aRaise ? 0 : -1);
++	if (aRaise && w->IsVisible())
++		TheUi->Offer(w, w->iFlags & QSYM_WINDOW_POPUP);
++	}
++
++void qsym_window_activate(qsym_window* w)
++	{
++	if (w->IsVisible())
++		TheUi->Offer(w, EFalse);
++	}
++
++qsym_bitmap* qsym_bitmap_new(int aW, int aH, int aAlpha, int* aError)
++	{
++	qsym_bitmap* b = new qsym_bitmap;
++	*aError = b ? b->iBitmap.Create(TSize(aW, aH), aAlpha ? EColor16MAP : EColor16MU) : KErrNoMemory;
++	if (*aError != KErrNone)
++		{
++		delete b;
++		return 0;
++		}
++	return b;
++	}
++
++void qsym_bitmap_delete(qsym_bitmap* b)
++	{
++	delete b;
++	}
++
++void* qsym_bitmap_begin(qsym_bitmap* b, int* aStride)
++	{
++	b->iBitmap.BeginDataAccess();
++	*aStride = b->iBitmap.DataStride();
++	return b->iBitmap.DataAddress();
++	}
++
++void qsym_bitmap_end(qsym_bitmap* b)
++	{
++	b->iBitmap.EndDataAccess(EFalse);
++	}
++
++void qsym_window_show(qsym_window* w, qsym_bitmap* b, const qsym_rect* r, int aCount)
++	{
++	w->Show(b, r, aCount);
++	}
++
++} // extern "C"
+diff --git a/src/plugins/platforms/phorepoc/qphorepoctext_p.h b/src/plugins/platforms/phorepoc/qphorepoctext_p.h
+new file mode 100644
+index 00000000..7c7661e9
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepoctext_p.h
+@@ -0,0 +1,22 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPHOREPOCTEXT_P_H
++#define QPHOREPOCTEXT_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API. It exists purely as an implementation detail: what the two native files share.
++//
++
++#include "qphorepocnative.h"
++
++class TCoeInputCapabilities;
++class MObjectProvider;
++
++TBool QSymTextCapabilities(TCoeInputCapabilities& aTo);     // qphorepoctext_phorepoc.cpp: EFalse = nothing that takes text has the focus
++MObjectProvider* QSymObjects();                             // qphorepocnative_phorepoc.cpp: the user interface
++
++#endif
+diff --git a/src/plugins/platforms/phorepoc/qphorepoctext_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepoctext_phorepoc.cpp
+new file mode 100644
+index 00000000..ba7729e1
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepoctext_phorepoc.cpp
+@@ -0,0 +1,580 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++// Native Symbian C++: text input through the FEP, the system's clipboard, colours and fonts of the theme.
++
++#include <e32base.h>
++#include <e32debug.h>
++#include <e32property.h>
++#include <f32file.h>
++#include <s32strm.h>
++#include <s32stor.h>
++#include <txtetext.h>
++#include <txtfrmat.h>
++#include <baclipb.h>
++#include <fbs.h>
++#include <bitdev.h>
++#include <bitstd.h>
++#include <coemain.h>
++#include <coeinput.h>
++#include <fepbase.h>
++#include <fepitfr.h>
++#include <txtclipboard.h>
++#include <eikenv.h>
++#include <eikappui.h>
++#include <eikccpu.h>
++#include <aknedsts.h>
++#include <aknextendedinputcapabilities.h>
++#include <aknfepinternalpskeys.h>
++#include <avkon.rsg>
++#include <aknsconstants.h>
++#include <aknsutils.h>
++#include <aknsdrawutils.h>
++#include <aknsskininstance.h>
++#include <aknsbasicbackgroundcontrolcontext.h>
++
++#include "qphorepoctext_p.h"
++
++// ---- the editor of the FEP
++//
++// Qt has one object with the focus and an input context that asks it. To the FEP it is one of two editors, which take turns: when the
++// focus moves, the FEP first writes what it remembers (case, mode, flags) into the state of the editor it leaves, and that must not
++// be the one it goes to. While nothing that takes text has the focus none is offered (qsym_window::InputCapabilities).
++
++class CQtEditor : public CBase, public MCoeFepAwareTextEditor, public MCoeFepAwareTextEditor_Extension1, public MObjectProvider,
++	public MEikCcpuEditor
++	{
++public:
++	static CQtEditor* NewL(const qsym_editor& aEditor, MObjectProvider* aParent, TBool aPanel)
++		{
++		CQtEditor* self = new (ELeave) CQtEditor(aEditor, aParent);
++		CleanupStack::PushL(self);
++		self->iState = new (ELeave) CAknEdwinState;
++		self->iState->SetObjectProvider(self);
++		self->iState->SetCcpuState(self);
++		self->iState->SetSpecialCharacterTableResourceId(R_AVKON_SPECIAL_CHARACTER_TABLE_DIALOG);
++		self->iExtended = CAknExtendedInputCapabilities::NewL();
++		if (aPanel)
++			self->iPanel = new (ELeave) CPanelWatch(*self);
++		self->iLater = new (ELeave) CAsyncCallBack(TCallBack(ReportChange, self), EActivePriorityWsEvents + 10);
++		CleanupStack::Pop(self);
++		return self;
++		}
++	~CQtEditor()
++		{
++		delete iLater;
++		delete iPanel;
++		delete iExtended;
++		delete iState;
++		}
++
++	TCoeInputCapabilities Capabilities()
++		{
++		TUint c = iHints & QSYM_TEXT_NUMBERS_ONLY ? TCoeInputCapabilities::EWesternNumericIntegerPositive | TCoeInputCapabilities::EWesternNumericIntegerNegative
++			: TCoeInputCapabilities::EAllText;
++		if (iHints & QSYM_TEXT_HIDDEN)
++			c |= TCoeInputCapabilities::ESecretText;
++		TCoeInputCapabilities caps(c, this, 0);
++		caps.SetObjectProvider(this);
++		return caps;
++		}
++
++	void Focus(TBool aOn, TUint aHints)
++		{
++		iOn = aOn;
++		iHints = aHints;
++		if (aOn)
++			Configure();
++		iPending = ETrue;
++		CCoeEnv::Static()->InputCapabilitiesChanged();			// (asks us again at the next idle time)
++		}
++	// what the editor wants, in the words of the FEP
++	void Configure()
++		{
++		const TUint h = iHints;
++		TUint modes = EAknEditorAllInputModes, cases = EAknEditorAllCaseModes, flags = EAknEditorFlagSelectionVisible;
++		if (h & QSYM_TEXT_NUMBERS_ONLY)
++			modes = EAknEditorNumericInputMode;
++		else if (h & QSYM_TEXT_HIDDEN)
++			modes = EAknEditorSecretAlphaInputMode | EAknEditorNumericInputMode;
++		const TUint first = h & (QSYM_TEXT_NUMBERS_ONLY | QSYM_TEXT_NUMBERS) ? EAknEditorNumericInputMode
++			: h & QSYM_TEXT_HIDDEN ? EAknEditorSecretAlphaInputMode : EAknEditorTextInputMode;
++		TUint begin = EAknEditorTextCase;						// a capital at the beginning of a sentence
++		if (h & QSYM_TEXT_UPPER)
++			begin = EAknEditorUpperCase;
++		else if (h & (QSYM_TEXT_LOWER | QSYM_TEXT_NO_AUTO_UPPER | QSYM_TEXT_HIDDEN | QSYM_TEXT_URL | QSYM_TEXT_EMAIL))
++			begin = EAknEditorLowerCase;
++		if (h & (QSYM_TEXT_UPPER_ONLY | QSYM_TEXT_LOWER_ONLY))
++			{
++			cases = begin = h & QSYM_TEXT_UPPER_ONLY ? EAknEditorUpperCase : EAknEditorLowerCase;
++			flags |= EAknEditorFlagFixedCase;
++			}
++		else if (h & (QSYM_TEXT_NO_AUTO_UPPER | QSYM_TEXT_HIDDEN))
++			cases = EAknEditorUpperCase | EAknEditorLowerCase;
++		if (h & (QSYM_TEXT_NO_PREDICTION | QSYM_TEXT_HIDDEN))
++			flags |= EAknEditorFlagNoT9;
++		if (!(h & QSYM_TEXT_NUMBERS_ONLY))
++			flags |= EAknEditorFlagUseSCTNumericCharmap;
++		iState->SetInlineEditSpan(TCursorSelection(0, 0));
++		iState->SetFlags(flags);
++		iState->SetPermittedInputModes(modes);
++		iState->SetDefaultInputMode(first);
++		iState->SetCurrentInputMode(first);
++		iState->SetPermittedCases(cases);
++		iState->SetDefaultCase(begin);
++		iState->SetCurrentCase(begin);
++		iState->SetNumericKeymap(h & QSYM_TEXT_PHONE ? EAknEditorStandardNumberModeKeymap
++			: h & QSYM_TEXT_FORMATTED ? EAknEditorCalculatorNumberModeKeymap
++			: h & QSYM_TEXT_NUMBERS_ONLY ? EAknEditorPlainNumberModeKeymap : EAknEditorAlphanumericNumberModeKeymap);
++		}
++	void Report(MAknEdStateObserver::EAknEdwinStateEvent aEvent)
++		{
++		TRAPD(r, iState->ReportAknEdStateEventL(aEvent));
++		if (r != KErrNone)
++			RDebug::Printf("[qphorepoc] input method: event %d: %d", aEvent, r);
++		}
++	// The FEP looks at the text again for its case, copy and cut, and the on-screen input. Not within a call of its own (while it commits,
++	// it takes the cursor for one at the beginning of the text), but before the next key: this runs ahead of the window server's events.
++	void Changed()
++		{
++		if (iOn)
++			iLater->CallBack();
++		}
++	static TInt ReportChange(TAny* aSelf)
++		{
++		CQtEditor* self = static_cast<CQtEditor*>(aSelf);
++		if (self->iOn && !self->iPending)
++			self->Report(MAknEdStateObserver::EAknCursorPositionChanged);
++		return KErrNone;
++		}
++	void Panel(TBool aShow)
++		{
++		if (aShow && iPending)
++			{
++			iPending = EFalse;
++			CCoeEnv::Static()->SyncNotifyFocusObserversOfChangeInFocus();	// the FEP opens it for the editor it knows
++			}
++		Report(aShow ? MAknEdStateObserver::EAknActivatePenInputRequest : MAknEdStateObserver::EAknClosePenInputRequest);
++		}
++	void Cancel()
++		{
++		CCoeFep* fep = CCoeEnv::Static()->Fep();
++		if (fep && iInline)
++			{
++			iInline = EFalse;
++			fep->CancelTransaction();
++			}
++		}
++	static TInt PanelOpen()
++		{
++		TInt v = 0;
++		return RProperty::Get(KPSUidAknFep, KAknFepTouchInputActive, v) == KErrNone && v;
++		}
++
++	const qsym_editor iEditor;
++	MObjectProvider* iParent;
++	TBool iOn;
++	TUint iHints;
++	TBool iPending;
++
++	// ---- MCoeFepAwareTextEditor
++	void StartFepInlineEditL(const TDesC& aText, TInt aCursor, TBool aCursorVisible, const MFormCustomDraw*, MFepInlineTextFormatRetriever& aFormat,
++		MFepPointerEventHandlerDuringInlineEdit&)
++		{
++		if (!iOn)
++			return;											// (the editor the focus has left: Qt has committed what was there)
++		iInline = ETrue;
++		iFormat = &aFormat;
++		iCursorVisible = aCursorVisible;
++		iInlineText = aText.Left(iInlineText.MaxLength());
++		iInlineCursor = aCursor;
++		Preedit(ETrue);
++		}
++	void UpdateFepInlineTextL(const TDesC& aText, TInt aCursor)
++		{
++		if (!iInline)
++			return;
++		iInlineText = aText.Left(iInlineText.MaxLength());
++		iInlineCursor = aCursor;
++		Preedit(EFalse);
++		}
++	void SetInlineEditingCursorVisibilityL(TBool aVisible)
++		{
++		iCursorVisible = aVisible;
++		if (iInline)
++			Preedit(EFalse);
++		}
++	void DoCommitFepInlineEditL()
++		{
++		if (iInline)
++			End(iEditor.commit);
++		Changed();
++		}
++	void CancelFepInlineEdit()
++		{
++		if (iInline)
++			End(iEditor.cancel);
++		}
++	TInt DocumentLengthForFep() const { return iOn ? (*iEditor.length)() : 0; }
++	TInt DocumentMaximumLengthForFep() const { return iOn ? (*iEditor.maximum)() : 0; }
++	void SetCursorSelectionForFepL(const TCursorSelection& aSelection)
++		{
++		if (iOn)
++			(*iEditor.select)(aSelection.iCursorPos, aSelection.iAnchorPos);
++		}
++	void GetCursorSelectionForFep(TCursorSelection& aSelection) const
++		{
++		aSelection.SetSelection(0, 0);
++		if (iOn)
++			(*iEditor.selection)(&aSelection.iCursorPos, &aSelection.iAnchorPos);
++		}
++	void GetEditorContentForFep(TDes& aContent, TInt aFrom, TInt aCount) const
++		{
++		const TInt n = Min(aCount, aContent.MaxLength());
++		aContent.SetLength(n);
++		aContent.SetLength(iOn ? (*iEditor.text)(aFrom, n, const_cast<TUint16*>(aContent.Ptr())) : 0);
++		}
++	void GetFormatForFep(TCharFormat& aFormat, TInt) const
++		{
++		aFormat = TCharFormat();
++		aFormat.iFontSpec = CEikonEnv::Static()->NormalFont()->FontSpecInTwips();
++		}
++	void GetScreenCoordinatesForFepL(TPoint& aLeftOfBaseline, TInt& aHeight, TInt& aAscent, TInt) const
++		{
++		(*iEditor.caret)(&aLeftOfBaseline.iX, &aLeftOfBaseline.iY, &aHeight, &aAscent);
++		}
++private:
++	MCoeFepAwareTextEditor_Extension1* Extension1(TBool& aSetToTrue)
++		{
++		aSetToTrue = ETrue;
++		return this;
++		}
++
++	// ---- MCoeFepAwareTextEditor_Extension1. AknFep takes the state for a CAknEdwinState, whatever the UID
++public:
++	void SetStateTransferingOwnershipL(CState* aState, TUid)
++		{
++		if (aState != iState)
++			delete iState;
++		iState = static_cast<CAknEdwinState*>(aState);
++		}
++	CState* State(TUid) { return iState; }
++
++	// ---- MObjectProvider
++	TTypeUid::Ptr MopSupplyObject(TTypeUid aId)
++		{
++		if (aId.iUid == CAknExtendedInputCapabilities::ETypeId)
++			return aId.MakePtr(iExtended);
++		return TTypeUid::Null();
++		}
++	MObjectProvider* MopNext() { return iParent; }
++
++	// ---- MEikCcpuEditor: cut, copy and paste out of the menus of the FEP
++	TBool CcpuIsFocused() const { return iOn; }
++	TBool CcpuCanCut() const { return iOn && (*iEditor.can)(QSYM_EDIT_CUT); }
++	void CcpuCutL() { (*iEditor.edit)(QSYM_EDIT_CUT); }
++	TBool CcpuCanCopy() const { return iOn && (*iEditor.can)(QSYM_EDIT_COPY); }
++	void CcpuCopyL() { (*iEditor.edit)(QSYM_EDIT_COPY); }
++	TBool CcpuCanPaste() const { return iOn && (*iEditor.can)(QSYM_EDIT_PASTE); }
++	void CcpuPasteL() { (*iEditor.edit)(QSYM_EDIT_PASTE); }
++	TBool CcpuCanUndo() const { return iOn && (*iEditor.can)(QSYM_EDIT_UNDO); }
++	void CcpuUndoL() { (*iEditor.edit)(QSYM_EDIT_UNDO); }
++
++	void Asked() { iPending = EFalse; }
++
++private:
++	class CPanelWatch : public CActive
++		{
++	public:
++		CPanelWatch(CQtEditor& aEditor) : CActive(EPriorityStandard), iOwner(aEditor)
++			{
++			CActiveScheduler::Add(this);
++			if (iKey.Attach(KPSUidAknFep, KAknFepTouchInputActive) == KErrNone)
++				{
++				iKey.Subscribe(iStatus);
++				SetActive();
++				}
++			}
++		~CPanelWatch()
++			{
++			Cancel();
++			iKey.Close();
++			}
++	private:
++		void RunL()
++			{
++			if (iStatus.Int() == KErrNotSupported || iStatus.Int() == KErrPermissionDenied)
++				return;
++			iKey.Subscribe(iStatus);
++			SetActive();
++			(*iOwner.iEditor.panel)();
++			}
++		void DoCancel() { iKey.Cancel(); }
++		CQtEditor& iOwner;
++		RProperty iKey;
++		};
++
++	CQtEditor(const qsym_editor& aEditor, MObjectProvider* aParent) : iEditor(aEditor), iParent(aParent) {}
++	static TUint Colour(const TLogicalRgb& aFrom)
++		{
++		return 0xff000000 | aFrom.Red() << 16 | aFrom.Green() << 8 | aFrom.Blue();
++		}
++	void Preedit(TBool aFirst)
++		{
++		enum { KRuns = 8 };
++		qsym_text_format runs[KRuns];
++		TInt n = 0;
++		for (TInt at = 0; iFormat && at < iInlineText.Length() && n < KRuns; )
++			{
++			TCharFormat f;
++			TInt count = 0;
++			iFormat->GetFormatOfFepInlineText(f, count, at);
++			if (count <= 0)
++				break;
++			qsym_text_format& r = runs[n++];
++			r.from = at;
++			r.count = Min(count, iInlineText.Length() - at);
++			r.underline = f.iFontPresentation.iUnderline == EUnderlineOn;
++			r.background = f.iFontPresentation.iHighlightStyle == TFontPresentation::EFontHighlightNone ? 0
++				: Colour(f.iFontPresentation.iHighlightColor);
++			r.foreground = r.background ? Colour(f.iFontPresentation.iTextColor) : 0;	// (without a background the editor's own is readable)
++			at += count;
++			}
++		(*iEditor.preedit)(iInlineText.Ptr(), iInlineText.Length(), iInlineCursor, iCursorVisible, aFirst, runs, n);
++		}
++	void End(void (*aHow)(void))
++		{
++		iInline = EFalse;
++		iFormat = 0;
++		iInlineText.Zero();
++		(*aHow)();
++		}
++
++	CAknEdwinState* iState;
++	CAknExtendedInputCapabilities* iExtended;
++	CPanelWatch* iPanel;
++	CAsyncCallBack* iLater;
++	TBool iInline;
++	TBool iCursorVisible;
++	TInt iInlineCursor;
++	TBuf<256> iInlineText;
++	MFepInlineTextFormatRetriever* iFormat;
++	};
++
++static CQtEditor* Editors[2];
++static CQtEditor* TheEditor;							// one of them
++
++TBool QSymTextCapabilities(TCoeInputCapabilities& aTo)
++	{
++	if (!TheEditor || !TheEditor->iOn)
++		return EFalse;
++	TheEditor->Asked();
++	aTo = TheEditor->Capabilities();
++	return ETrue;
++	}
++
++// ---- clipboard
++
++static void CopyL(const TDesC16& aText)
++	{
++	CPlainText* text = CPlainText::NewL();
++	CleanupStack::PushL(text);
++	text->InsertL(0, aText);
++	CClipboard* cb = CClipboard::NewForWritingLC(CCoeEnv::Static()->FsSession());
++	text->CopyToStoreL(cb->Store(), cb->StreamDictionary(), 0, aText.Length());
++	cb->CommitL();
++	CleanupStack::PopAndDestroy(2, text);
++	}
++
++static HBufC16* PasteL()
++	{
++	CPlainText* text = CPlainText::NewL();
++	CleanupStack::PushL(text);
++	CClipboard* cb = CClipboard::NewForReadingLC(CCoeEnv::Static()->FsSession());
++	const TInt n = cb->StreamDictionary().At(KClipboardUidTypePlainText) == KNullStreamId ? 0
++		: text->PasteFromStoreL(cb->Store(), cb->StreamDictionary(), 0);
++	HBufC16* buf = HBufC16::NewL(Max(n, 1));
++	TPtr16 to(buf->Des());
++	text->Extract(to, 0, n);
++	CleanupStack::PopAndDestroy(2, text);
++	return buf;
++	}
++
++// ---- theme
++
++static TBool Colour(TUint& aTo, const TAknsItemID& aId, TInt aIndex)
++	{
++	TRgb c;
++	if (AknsUtils::GetCachedColor(AknsUtils::SkinInstance(), c, aId, aIndex) != KErrNone)
++		return EFalse;
++	aTo = 0xff000000 | c.Red() << 16 | c.Green() << 8 | c.Blue();
++	return ETrue;
++	}
++
++// The surfaces of a skin are pictures: their colour is the mean of what they paint
++class TSurface
++	{
++public:
++	enum { ESize = 48 };
++	void BeginL()
++		{
++		CleanupClosePushL(*this);
++		iBitmap = new (ELeave) CFbsBitmap;
++		User::LeaveIfError(iBitmap->Create(TSize(ESize, ESize), EColor16MU));
++		iDevice = CFbsBitmapDevice::NewL(iBitmap);
++		User::LeaveIfError(iDevice->CreateContext(iGc));
++		iGc->SetBrushStyle(CGraphicsContext::ESolidBrush);
++		iGc->SetBrushColor(KRgbWhite);
++		iGc->Clear();
++		}
++	void Close()
++		{
++		delete iGc;
++		delete iDevice;
++		delete iBitmap;
++		iGc = 0;
++		iDevice = 0;
++		iBitmap = 0;
++		}
++	TBool BackgroundL(const TAknsItemID& aId)
++		{
++		const TRect all(iBitmap->SizeInPixels());
++		CAknsBasicBackgroundControlContext* c = CAknsBasicBackgroundControlContext::NewL(aId, all, EFalse);
++		const TBool r = AknsDrawUtils::DrawBackground(AknsUtils::SkinInstance(), c, 0, *iGc, TPoint(), all, KAknsDrawParamDefault);
++		delete c;
++		return r;
++		}
++	TBool Frame(const TAknsItemID& aFrame, const TAknsItemID& aCentre)
++		{
++		TRect all(iBitmap->SizeInPixels()), inner(all);
++		inner.Shrink(8, 8);
++		return AknsDrawUtils::DrawFrame(AknsUtils::SkinInstance(), *iGc, all, inner, aFrame, aCentre);
++		}
++	TUint Mean() const
++		{
++		TUint r = 0, g = 0, b = 0, n = 0;
++		for (TInt y = 12; y < ESize - 12; y += 3)
++			for (TInt x = 12; x < ESize - 12; x += 3, ++n)
++				{
++				TRgb c;
++				iBitmap->GetPixel(c, TPoint(x, y));
++				r += c.Red();
++				g += c.Green();
++				b += c.Blue();
++				}
++		return 0xff000000 | r / n << 16 | g / n << 8 | b / n;
++		}
++	CFbsBitmap* iBitmap;
++	CFbsBitmapDevice* iDevice;
++	CFbsBitGc* iGc;
++	};
++
++static void ThemeL(qsym_theme& aTheme)
++	{
++	TSurface s = { 0, 0, 0 };
++	s.BeginL();
++	if (s.BackgroundL(KAknsIIDQsnBgAreaMain))
++		aTheme.window = s.Mean();
++	if (s.Frame(KAknsIIDQsnFrInput, KAknsIIDQsnFrInputCenter))
++		aTheme.base = s.Mean();
++	s.BackgroundL(KAknsIIDQsnBgAreaMain);
++	if (s.Frame(KAknsIIDQsnFrButtonNormal, KAknsIIDQsnFrButtonCenterNormal))
++		aTheme.button = s.Mean();
++	s.BackgroundL(KAknsIIDQsnBgAreaMain);
++	if (s.Frame(KAknsIIDQsnFrPopup, KAknsIIDQsnFrPopupCenter))
++		aTheme.popup = s.Mean();
++	CleanupStack::PopAndDestroy(&s);
++	}
++
++extern "C" {
++
++int qsym_text_start(const qsym_editor* aEditor)
++	{
++	TInt r = KErrNone;
++	for (TInt i = 0; i < 2 && r == KErrNone; ++i)
++		TRAP(r, Editors[i] = CQtEditor::NewL(*aEditor, QSymObjects(), i == 0));
++	TheEditor = Editors[0];
++	if (r != KErrNone)
++		qsym_text_stop();
++	return r;
++	}
++
++void qsym_text_stop(void)
++	{
++	TheEditor = 0;
++	if (CCoeEnv* env = CCoeEnv::Static())
++		env->SyncNotifyFocusObserversOfChangeInFocus();	// the FEP lets go of them now, not at the next idle time
++	for (TInt i = 0; i < 2; ++i)
++		{
++		delete Editors[i];
++		Editors[i] = 0;
++		}
++	}
++
++void qsym_text_focus(int aOn, unsigned aHints, int aOther)
++	{
++	if (!aOther && !aOn == !TheEditor->iOn && aHints == TheEditor->iHints)
++		return;
++	if (aOther && !TheEditor->iPending)						// (else the FEP has not seen this one yet)
++		{
++		TheEditor->iOn = EFalse;
++		TheEditor = Editors[TheEditor == Editors[0]];
++		}
++	TheEditor->Focus(aOn, aHints);
++	}
++
++void qsym_text_changed(void)
++	{
++	TheEditor->Changed();
++	}
++
++void qsym_text_cancel(void)
++	{
++	TheEditor->Cancel();
++	}
++
++void qsym_text_panel(int aShow)
++	{
++	TheEditor->Panel(aShow);
++	}
++
++int qsym_text_panel_visible(void)
++	{
++	return CQtEditor::PanelOpen();
++	}
++
++int qsym_clipboard_set(const unsigned short* aText, int aLength)
++	{
++	if (!aLength)
++		return CClipboard::Clear(CCoeEnv::Static()->FsSession());
++	TRAPD(r, CopyL(TPtrC16(aText, aLength)));
++	return r;
++	}
++
++int qsym_clipboard_get(void (*aTake)(void*, const unsigned short*, int), void* aTo)
++	{
++	HBufC16* text = 0;
++	TRAPD(r, text = PasteL());
++	if (r != KErrNone)
++		return r == KErrNotFound || r == KErrPathNotFound ? KErrNone : r;	// nothing was ever copied
++	(*aTake)(aTo, text->Ptr(), text->Length());
++	delete text;
++	return KErrNone;
++	}
++
++void qsym_theme_get(qsym_theme* aTheme)
++	{
++	Mem::FillZ(aTheme, sizeof(*aTheme));
++	TRAPD(r, ThemeL(*aTheme));
++	if (r != KErrNone)
++		RDebug::Printf("[qphorepoc] surfaces of the theme: %d", r);
++	Colour(aTheme->windowText, KAknsIIDQsnTextColors, EAknsCIQsnTextColorsCG6);			// texts of the main area
++	Colour(aTheme->text, KAknsIIDQsnTextColors, EAknsCIQsnTextColorsCG27);				// of input fields
++	Colour(aTheme->buttonText, KAknsIIDQsnTextColors, EAknsCIQsnTextColorsCG20);
++	Colour(aTheme->popupText, KAknsIIDQsnTextColors, EAknsCIQsnTextColorsCG19);
++	Colour(aTheme->highlightedText, KAknsIIDQsnTextColors, EAknsCIQsnTextColorsCG24);
++	Colour(aTheme->highlight, KAknsIIDQsnHighlightColors, EAknsCIQsnHighlightColorsCG2);
++	Colour(aTheme->link, KAknsIIDQsnHighlightColors, EAknsCIQsnHighlightColorsCG3);
++	}
++
++} // extern "C"
+diff --git a/src/plugins/tls/openssl/CMakeLists.txt b/src/plugins/tls/openssl/CMakeLists.txt
+index f90d9c2e..4c1894ad 100644
+--- a/src/plugins/tls/openssl/CMakeLists.txt
++++ b/src/plugins/tls/openssl/CMakeLists.txt
+@@ -21,7 +21,7 @@ qt_internal_add_plugin(QTlsBackendOpenSSLPlugin
+         Qt::NetworkPrivate
+         Qt::CorePrivate
+     DEFINES
+-        OPENSSL_API_COMPAT=0x10100000L
++        OPENSSL_API_COMPAT=$<IF:$<BOOL:${PHOREPOC}>,0x30000000L,0x10100000L>  # (built without what is deprecated there)
+         "QT_ENABLE_STRICT_MODE_UP_TO=QT_VERSION_CHECK(6,11,0)"
+         QT_NO_CAST_FROM_ASCII
+ )
+@@ -57,6 +57,16 @@ qt_internal_extend_target(QTlsBackendOpenSSLPlugin CONDITION WIN32
+         crypt32
+ )
+ 
++qt_internal_extend_target(QTlsBackendOpenSSLPlugin CONDITION PHOREPOC
++    SOURCES
++        qopenssl_phorepoc.cpp qopenssl_phorepoc_p.h
++    LINK_OPTIONS
++        -Wl,--wrap=ossl_thread_init_local
++        -Wl,--wrap=CRYPTO_THREAD_get_local
++        -Wl,--wrap=CRYPTO_THREAD_set_local
++        -Wl,--wrap=CRYPTO_THREAD_cleanup_local
++)
++
+ if(QT_FEATURE_openssl_linked)
+     target_link_libraries(QTlsBackendOpenSSLPlugin PRIVATE WrapOpenSSL::WrapOpenSSL)
+ else()
+diff --git a/src/plugins/tls/openssl/qopenssl_phorepoc.cpp b/src/plugins/tls/openssl/qopenssl_phorepoc.cpp
+new file mode 100644
+index 00000000..cbdb7d84
+--- /dev/null
++++ b/src/plugins/tls/openssl/qopenssl_phorepoc.cpp
+@@ -0,0 +1,282 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++// Qt-Security score:critical reason:cryptography
++
++// What Qt's threads need from an OpenSSL that is built without threads and without a source of entropy, and the system's authorities.
++//
++// Threads: each call of Qt into the library holds a lock (QOpenSslCall, in the wrappers of qsslsocket_openssl_symbols.cpp), and the
++// library's "thread local" values, which are plain variables in such a build, become ones of the thread: the queue of errors is one of
++// them, and Qt asks for it with a second call. The linker sends the library's own calls to the __wrap_ functions here.
++
++#include "qopenssl_phorepoc_p.h"
++
++#include <QtCore/qcryptographichash.h>
++#include <QtCore/qendian.h>
++#include <QtCore/qfile.h>
++#include <QtCore/qmutex.h>
++#include <QtCore/qrandom.h>
++
++#include <openssl/core_dispatch.h>
++#include <openssl/core_names.h>
++#include <openssl/crypto.h>
++#include <openssl/evp.h>
++#include <openssl/provider.h>
++#include <openssl/rand.h>
++
++#include <phq_native.h>
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef OPENSSL_THREADS
++#  error This OpenSSL has threads: no lock is needed
++#endif
++
++QT_BEGIN_NAMESPACE
++
++using namespace Qt::StringLiterals;
++
++Q_CONSTINIT static QRecursiveMutex library;     // (recursive: the library calls Qt back to verify a certificate)
++
++QOpenSslCall::QOpenSslCall() { library.lock(); }
++QOpenSslCall::~QOpenSslCall() { library.unlock(); }
++
++// ---- thread local values
++
++static constexpr unsigned MaxValues = 64;
++static bool used[MaxValues];
++static pthread_key_t values;                    // void *[MaxValues] of the thread
++
++static void threadEnds(void *of)
++{
++    const QOpenSslCall call;
++    pthread_setspecific(values, of);            // (cleared before this function is called)
++    OPENSSL_thread_stop();
++    pthread_setspecific(values, nullptr);
++    free(of);
++}
++
++extern "C" {
++
++int __wrap_ossl_thread_init_local(CRYPTO_THREAD_LOCAL *key, void (*)(void *))
++{
++    static const bool made = pthread_key_create(&values, threadEnds) == 0;
++    if (!made)
++        return 0;
++    for (unsigned i = 0; i < MaxValues; ++i) {
++        if (!used[i]) {
++            used[i] = true;
++            *key = i;
++            return 1;
++        }
++    }
++    return 0;
++}
++
++void *__wrap_CRYPTO_THREAD_get_local(CRYPTO_THREAD_LOCAL *key)
++{
++    void **v = *key < MaxValues && used[*key] ? static_cast<void **>(pthread_getspecific(values)) : nullptr;
++    return v ? v[*key] : nullptr;
++}
++
++int __wrap_CRYPTO_THREAD_set_local(CRYPTO_THREAD_LOCAL *key, void *value)
++{
++    if (*key >= MaxValues || !used[*key])
++        return 0;
++    void **v = static_cast<void **>(pthread_getspecific(values));
++    if (!v) {
++        v = static_cast<void **>(calloc(MaxValues, sizeof(void *)));
++        if (!v || pthread_setspecific(values, v) != 0) {
++            free(v);
++            return 0;
++        }
++    }
++    v[*key] = value;
++    return 1;
++}
++
++int __wrap_CRYPTO_THREAD_cleanup_local(CRYPTO_THREAD_LOCAL *key)
++{
++    // The number is not given again: other threads may still have a value under it
++    if (*key >= MaxValues || !used[*key])
++        return 0;
++    *key = MaxValues;
++    return 1;
++}
++
++} // extern "C"
++
++// ---- entropy: a provider with one algorithm, a source of seeds ("RAND" without a parent)
++
++namespace {
++
++struct Source { int state; };
++
++void *sourceNew(void *, void *parent, const OSSL_DISPATCH *)
++{
++    return parent ? nullptr : new Source{ EVP_RAND_STATE_UNINITIALISED };
++}
++
++void sourceFree(void *s) { delete static_cast<Source *>(s); }
++
++int sourceStart(void *s, unsigned, int, const unsigned char *, size_t, const OSSL_PARAM *)
++{
++    static_cast<Source *>(s)->state = EVP_RAND_STATE_READY;
++    return 1;
++}
++
++int sourceStop(void *s)
++{
++    static_cast<Source *>(s)->state = EVP_RAND_STATE_UNINITIALISED;
++    return 1;
++}
++
++void fill(unsigned char *to, size_t n)
++{
++    QRandomGenerator::system()->generate(to, to + n);
++}
++
++int sourceGenerate(void *s, unsigned char *to, size_t n, unsigned, int, const unsigned char *, size_t)
++{
++    if (static_cast<Source *>(s)->state != EVP_RAND_STATE_READY)
++        return 0;
++    fill(to, n);
++    return 1;
++}
++
++const OSSL_PARAM *sourceKnown(void *, void *)
++{
++    static const OSSL_PARAM known[] = { OSSL_PARAM_int(OSSL_RAND_PARAM_STATE, nullptr), OSSL_PARAM_uint(OSSL_RAND_PARAM_STRENGTH, nullptr),
++                                        OSSL_PARAM_size_t(OSSL_RAND_PARAM_MAX_REQUEST, nullptr), OSSL_PARAM_END };
++    return known;
++}
++
++int sourceParams(void *s, OSSL_PARAM params[])
++{
++    OSSL_PARAM *p = OSSL_PARAM_locate(params, OSSL_RAND_PARAM_STATE);
++    if (p && !OSSL_PARAM_set_int(p, static_cast<Source *>(s)->state))
++        return 0;
++    p = OSSL_PARAM_locate(params, OSSL_RAND_PARAM_STRENGTH);
++    if (p && !OSSL_PARAM_set_uint(p, 1024))
++        return 0;
++    p = OSSL_PARAM_locate(params, OSSL_RAND_PARAM_MAX_REQUEST);
++    return !p || OSSL_PARAM_set_size_t(p, 256);
++}
++
++size_t sourceSeed(void *, unsigned char **to, int entropy, size_t least, size_t most, int, const unsigned char *, size_t)
++{
++    const size_t n = qMin(qMax(least, size_t(entropy + 7) / 8), most);
++    if (n < least || n * 8 < size_t(entropy))
++        return 0;
++    auto *b = static_cast<unsigned char *>(malloc(n));
++    if (!b)
++        return 0;
++    fill(b, n);
++    *to = b;
++    return n;
++}
++
++void sourceClear(void *, unsigned char *b, size_t n)
++{
++    if (b)
++        OPENSSL_cleanse(b, n);
++    free(b);
++}
++
++int always(void *) { return 1; }
++void nothing(void *) {}
++
++template <typename F> constexpr OSSL_DISPATCH entry(int id, F f) { return { id, reinterpret_cast<void (*)(void)>(f) }; }
++
++const OSSL_ALGORITHM *query(void *, int operation, int *noCache)
++{
++    static const OSSL_DISPATCH functions[] = {
++        entry(OSSL_FUNC_RAND_NEWCTX, sourceNew), entry(OSSL_FUNC_RAND_FREECTX, sourceFree),
++        entry(OSSL_FUNC_RAND_INSTANTIATE, sourceStart), entry(OSSL_FUNC_RAND_UNINSTANTIATE, sourceStop),
++        entry(OSSL_FUNC_RAND_GENERATE, sourceGenerate), entry(OSSL_FUNC_RAND_ENABLE_LOCKING, always),
++        entry(OSSL_FUNC_RAND_LOCK, always), entry(OSSL_FUNC_RAND_UNLOCK, nothing),
++        entry(OSSL_FUNC_RAND_GETTABLE_CTX_PARAMS, sourceKnown), entry(OSSL_FUNC_RAND_GET_CTX_PARAMS, sourceParams),
++        entry(OSSL_FUNC_RAND_GET_SEED, sourceSeed), entry(OSSL_FUNC_RAND_CLEAR_SEED, sourceClear), { 0, nullptr }
++    };
++    static const OSSL_ALGORITHM algorithms[] = { { "QT-SYSTEM", "provider=qt-system", functions, "random numbers of the kernel" },
++                                                 { nullptr, nullptr, nullptr, nullptr } };
++    *noCache = 0;
++    return operation == OSSL_OP_RAND ? algorithms : nullptr;
++}
++
++int provider(const OSSL_CORE_HANDLE *, const OSSL_DISPATCH *, const OSSL_DISPATCH **out, void **context)
++{
++    static const OSSL_DISPATCH functions[] = { entry(OSSL_FUNC_PROVIDER_QUERY_OPERATION, query), { 0, nullptr } };
++    *context = nullptr;
++    *out = functions;
++    return 1;
++}
++
++} // unnamed namespace
++
++bool qt_openssl_seed()
++{
++    const QOpenSslCall call;
++    return OSSL_PROVIDER_add_builtin(nullptr, "qt-system", provider) && OSSL_PROVIDER_load(nullptr, "qt-system")
++        && OSSL_PROVIDER_load(nullptr, "default") && RAND_set_seed_source_type(nullptr, "QT-SYSTEM", "provider=qt-system");
++}
++
++// ---- the authorities the system trusts: its list, without those the user switched off and with those the user added
++
++QList<QSslCertificate> qt_phorepoc_ca_certificates()
++{
++    QList<QSslCertificate> result;
++    for (const char *name : { "C:/resource/ssl/ca-bundle.crt", "Z:/resource/ssl/ca-bundle.crt" }) {
++        QFile f(QLatin1StringView{name});
++        if (f.open(QIODevice::ReadOnly)) {
++            result = QSslCertificate::fromData(f.readAll(), QSsl::Pem);
++            break;
++        }
++    }
++
++    unsigned char *data = nullptr;
++    int length = 0;
++    if (const int r = phq_trust_changes(&data, &length); r != 0) {
++        qCritical("QSslSocket: the certificate store does not answer (%d): no authority is trusted", r);
++        return {};
++    }
++    if (!data)
++        return result;
++
++    // Little-endian words: version (1), serial, n, n SHA-1 sums of what is off, m, m times (length, DER)
++    const QByteArray all(reinterpret_cast<const char *>(data), length);
++    free(data);
++    qsizetype at = 0;
++    bool ok = true;
++    auto word = [&]() -> quint32 {
++        if (all.size() - at < 4) {
++            ok = false;
++            return 0;
++        }
++        at += 4;
++        return qFromLittleEndian<quint32>(all.constData() + at - 4);
++    };
++    auto bytes = [&](quint32 n) -> QByteArray {
++        if (qsizetype(n) > all.size() - at) {
++            ok = false;
++            return {};
++        }
++        at += n;
++        return all.mid(at - n, n);
++    };
++    ok = word() == 1;
++    word();
++    QList<QByteArray> off;
++    for (quint32 n = word(); ok && n > 0; --n)
++        off += bytes(20);
++    result.removeIf([&](const QSslCertificate &c) { return off.contains(c.digest(QCryptographicHash::Sha1)); });
++    for (quint32 n = word(); ok && n > 0; --n)
++        result += QSslCertificate::fromData(bytes(word()), QSsl::Der);
++    if (!ok || at != all.size()) {
++        qCritical("QSslSocket: the certificate store's answer is damaged: no authority is trusted");
++        return {};
++    }
++    return result;
++}
++
++QT_END_NAMESPACE
+diff --git a/src/plugins/tls/openssl/qopenssl_phorepoc_p.h b/src/plugins/tls/openssl/qopenssl_phorepoc_p.h
+new file mode 100644
+index 00000000..21fb0a95
+--- /dev/null
++++ b/src/plugins/tls/openssl/qopenssl_phorepoc_p.h
+@@ -0,0 +1,36 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QOPENSSL_PHOREPOC_P_H
++#define QOPENSSL_PHOREPOC_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API. It exists purely as an
++// implementation detail. This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include <QtCore/qlist.h>
++#include <QtNetwork/qsslcertificate.h>
++
++QT_BEGIN_NAMESPACE
++
++// The system's OpenSSL is built without threads: its reference counts and tables have no protection. One call at a time then.
++struct QOpenSslCall
++{
++    QOpenSslCall();
++    ~QOpenSslCall();
++    Q_DISABLE_COPY_MOVE(QOpenSslCall)
++};
++
++bool qt_openssl_seed();                         // the kernel's random numbers as OpenSSL's source of entropy
++QList<QSslCertificate> qt_phorepoc_ca_certificates();
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/plugins/tls/openssl/qsslcontext_openssl.cpp b/src/plugins/tls/openssl/qsslcontext_openssl.cpp
+index 7dfd7ebc..02704880 100644
+--- a/src/plugins/tls/openssl/qsslcontext_openssl.cpp
++++ b/src/plugins/tls/openssl/qsslcontext_openssl.cpp
+@@ -731,7 +731,8 @@ QT_WARNING_POP
+         q_SSL_CTX_set_tmp_dh(sslContext->ctx, dh);
+         q_DH_free(dh);
+ #else
+-        qCWarning(lcTlsBackend, "Diffie-Hellman parameters are not supported, because OpenSSL v3 was built with deprecated API removed");
++        if (dhparams != QSslDiffieHellmanParameters::defaultParameters())   // (each configuration has those)
++            qCWarning(lcTlsBackend, "Diffie-Hellman parameters are not supported, because OpenSSL v3 was built with deprecated API removed");
+ #endif
+     }
+ 
+diff --git a/src/plugins/tls/openssl/qsslsocket_openssl_symbols_p.h b/src/plugins/tls/openssl/qsslsocket_openssl_symbols_p.h
+index bb575cd6..1de1533b 100644
+--- a/src/plugins/tls/openssl/qsslsocket_openssl_symbols_p.h
++++ b/src/plugins/tls/openssl/qsslsocket_openssl_symbols_p.h
+@@ -163,41 +163,48 @@ QT_BEGIN_NAMESPACE
+ 
+ // **************** Static declarations ******************
+ 
++#ifdef Q_OS_PHOREPOC
++#  include "qopenssl_phorepoc_p.h"
++#  define Q_OPENSSL_CALL const QT_PREPEND_NAMESPACE(QOpenSslCall) call;
++#else
++#  define Q_OPENSSL_CALL
++#endif
++
+ // ret func(arg)
+ #  define DEFINEFUNC(ret, func, arg, a, err, funcret) \
+-    ret q_##func(arg) { funcret func(a); }
++    ret q_##func(arg) { Q_OPENSSL_CALL funcret func(a); }
+ 
+ // ret func(arg1, arg2)
+ #  define DEFINEFUNC2(ret, func, arg1, a, arg2, b, err, funcret) \
+-    ret q_##func(arg1, arg2) { funcret func(a, b); }
++    ret q_##func(arg1, arg2) { Q_OPENSSL_CALL funcret func(a, b); }
+ 
+ // ret func(arg1, arg2, arg3)
+ #  define DEFINEFUNC3(ret, func, arg1, a, arg2, b, arg3, c, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3) { funcret func(a, b, c); }
++    ret q_##func(arg1, arg2, arg3) { Q_OPENSSL_CALL funcret func(a, b, c); }
+ 
+ // ret func(arg1, arg2, arg3, arg4)
+ #  define DEFINEFUNC4(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4) { funcret func(a, b, c, d); }
++    ret q_##func(arg1, arg2, arg3, arg4) { Q_OPENSSL_CALL funcret func(a, b, c, d); }
+ 
+ // ret func(arg1, arg2, arg3, arg4, arg5)
+ #  define DEFINEFUNC5(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, arg5, e, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4, arg5) { funcret func(a, b, c, d, e); }
++    ret q_##func(arg1, arg2, arg3, arg4, arg5) { Q_OPENSSL_CALL funcret func(a, b, c, d, e); }
+ 
+ // ret func(arg1, arg2, arg3, arg4, arg5, arg6)
+ #  define DEFINEFUNC6(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, arg5, e, arg6, f, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6) { funcret func(a, b, c, d, e, f); }
++    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6) { Q_OPENSSL_CALL funcret func(a, b, c, d, e, f); }
+ 
+ // ret func(arg1, arg2, arg3, arg4, arg5, arg6, arg7)
+ #  define DEFINEFUNC7(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, arg5, e, arg6, f, arg7, g, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7) { funcret func(a, b, c, d, e, f, g); }
++    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7) { Q_OPENSSL_CALL funcret func(a, b, c, d, e, f, g); }
+ 
+ // ret func(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8)
+ #  define DEFINEFUNC8(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, arg5, e, arg6, f, arg7, g, arg8, h, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) { funcret func(a, b, c, d, e, f, g, h); }
++    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) { Q_OPENSSL_CALL funcret func(a, b, c, d, e, f, g, h); }
+ 
+ // ret func(arg1, arg2, arg3, arg4, arg6, arg7, arg8, arg9)
+ #  define DEFINEFUNC9(ret, func, arg1, a, arg2, b, arg3, c, arg4, d, arg5, e, arg6, f, arg7, g, arg8, h, arg9, i, err, funcret) \
+-    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) { funcret func(a, b, c, d, e, f, g, h, i); }
++    ret q_##func(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) { Q_OPENSSL_CALL funcret func(a, b, c, d, e, f, g, h, i); }
+ 
+ // **************** Static declarations ******************
+ 
+diff --git a/src/plugins/tls/openssl/qtlsbackend_openssl.cpp b/src/plugins/tls/openssl/qtlsbackend_openssl.cpp
+index d3b7d669..e2a737d0 100644
+--- a/src/plugins/tls/openssl/qtlsbackend_openssl.cpp
++++ b/src/plugins/tls/openssl/qtlsbackend_openssl.cpp
+@@ -102,6 +102,10 @@ bool QTlsBackendOpenSSL::ensureLibraryLoaded()
+         // Initialize OpenSSL.
+         if (q_OPENSSL_init_ssl(0, nullptr) != 1)
+             return false;
++#ifdef Q_OS_PHOREPOC
++        if (!qt_openssl_seed())
++            return false;
++#endif
+ 
+         if (q_OpenSSL_version_num() < 0x10101000L) {
+             qCWarning(lcTlsBackend, "QSslSocket: OpenSSL >= 1.1.1 is required; %s was found instead", q_OpenSSL_version(OPENSSL_VERSION));
+@@ -385,6 +389,8 @@ QList<QSslCertificate> systemCaCertificates()
+     const QList<QByteArray> certData = fetchSslCertificateData();
+     for (auto certDatum : certData)
+         systemCerts.append(QSslCertificate::fromData(certDatum, QSsl::Der));
++#elif defined(Q_OS_PHOREPOC)
++    systemCerts = qt_phorepoc_ca_certificates();
+ #elif defined(Q_OS_UNIX)
+     {
+         const QList<QByteArray> directories = QSslSocketPrivate::unixRootCertDirectories();
