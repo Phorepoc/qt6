@@ -2155,10 +2155,10 @@ index 00000000..5081878f
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.cpp b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
 new file mode 100644
-index 00000000..98f3bdb7
+index 00000000..578fe153
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,760 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -2197,7 +2197,7 @@ index 00000000..98f3bdb7
 +QPhorepocIntegration::QPhorepocIntegration()
 +{
 +    self = this;
-+    static const qsym_events events = { onKey, onPointer, onFocus, onScreen, onForeground, onTheme, onQuit };
++    static const qsym_events events = { onKey, onPointer, onWheel, onFocus, onScreen, onForeground, onTheme, onQuit };
 +    if (const int r = qsym_app_start(&events); r != 0)
 +        qFatal("the application framework does not start: error %d", r);
 +}
@@ -2363,6 +2363,15 @@ index 00000000..98f3bdb7
 +        QWindowSystemInterface::handleMouseEvent(window, local, at, self->buttons, names[button],
 +                                                 type == QSYM_POINTER_DOWN ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease, self->modifiers);
 +    }
++}
++
++void QPhorepocIntegration::onWheel(void *window, int steps, int x, int y, unsigned mods)
++{
++    self->modifiers = fromNativeModifiers(mods);
++    QWindow *w = static_cast<QPhorepocWindow *>(window)->window();
++    const QPointF at(x, y);
++    QWindowSystemInterface::handleWheelEvent(w, w->mapFromGlobal(at), at, QPoint(), QPoint(0, -QWheelEvent::DefaultDeltasPerStep * steps),
++                                             self->modifiers);
 +}
 +
 +void QPhorepocIntegration::onPointer(void *window, int id, int type, int button, int x, int y, unsigned mods)
@@ -2912,10 +2921,10 @@ index 00000000..98f3bdb7
 +QT_END_NAMESPACE
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.h b/src/plugins/platforms/phorepoc/qphorepocintegration.h
 new file mode 100644
-index 00000000..632c4210
+index 00000000..9da4d4a8
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,218 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3111,6 +3120,7 @@ index 00000000..632c4210
 +    static void onKey(void *window, int press, int key, unsigned character, unsigned scan, unsigned modifiers, int repeats);
 +    static void onPointer(void *window, int id, int type, int button, int x, int y, unsigned modifiers);
 +    static void onMouse(QWindow *window, int type, int button, QPointF at);
++    static void onWheel(void *window, int steps, int x, int y, unsigned modifiers);
 +    static void onTheme();
 +    static void onFocus(void *window, int focused);
 +    static void onScreen();
@@ -3135,10 +3145,10 @@ index 00000000..632c4210
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative.h b/src/plugins/platforms/phorepoc/qphorepocnative.h
 new file mode 100644
-index 00000000..6a7d1022
+index 00000000..f4555353
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,122 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3178,6 +3188,7 @@ index 00000000..6a7d1022
 +{
 +    void (*key)(void *window, int press, int key, unsigned character, unsigned scan, unsigned modifiers, int repeats);
 +    void (*pointer)(void *window, int id, int type, int button, int x, int y, unsigned modifiers);  // on the screen
++    void (*wheel)(void *window, int steps, int x, int y, unsigned modifiers);   // on the screen; steps > 0: towards the user
 +    void (*focus)(void *window, int focused);
 +    void (*screen)(void);                                   // qsym_screen_get gives something else than before
 +    void (*foreground)(int foreground);
@@ -3262,10 +3273,10 @@ index 00000000..6a7d1022
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
 new file mode 100644
-index 00000000..27e27820
+index 00000000..2c8f7ab5
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
-@@ -0,0 +1,594 @@
+@@ -0,0 +1,643 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3304,6 +3315,21 @@ index 00000000..27e27820
 +static class CQtAppUi* TheUi;
 +static TTrapHandler* TheFrameworkTrap;
 +static TBool HasMouse;
++// The wheel, as phorepoc/phewheel.h of Phorepoc's core describes it (from the core of 2026-12-28 on). A system without it answers KErrNotSupported.
++const TInt KWheelTake = 0x504A, KWheelEvent = 0x5057;
++struct TWheelEvent
++	{
++	TPoint iPosition, iScreen;
++	TUint iWindow;										// the handle of the window under the pointer
++	TUint iModifiers;
++	TInt iSteps;
++	};
++class RWheelSession : public RWsSession
++	{
++public:
++	TInt Take() { return SendReceive(KWheelTake, TIpcArgs(TInt(ETrue))); }
++	};
++static class qsym_window* TheWindows;
 +static TRgb FrameBack = KRgbBlack, FrameText = KRgbWhite;
 +
 +static void SetRect(qsym_rect& aTo, const TRect& aFrom)
@@ -3443,6 +3469,8 @@ index 00000000..27e27820
 +		iCookie = aCookie;
 +		iFlags = aFlags;
 +		CreateWindowL();
++		iNext = TheWindows;
++		TheWindows = this;
 +		RWindow& w = Window();
 +		if (aFlags & QSYM_WINDOW_ALPHA)
 +			{
@@ -3466,20 +3494,42 @@ index 00000000..27e27820
 +		{
 +		if (TheUi)
 +			TheUi->Withdraw(this);
++		for (qsym_window** p = &TheWindows; *p; p = &(*p)->iNext)
++			if (*p == this)
++				{
++				*p = iNext;
++				break;
++				}
 +		}
 +	void Show(qsym_bitmap* aBitmap, const qsym_rect* aRects, TInt aCount)
 +		{
 +		iBitmap = aBitmap;
 +		if (!iBitmap || !IsVisible())
 +			return;
-+		const TPoint content = Content();
++		// In one piece: between two redraws of a window the window server may compose the screen, with one part of the frame new and the other old
++		TRect all;
 +		for (TInt i = 0; i < aCount; ++i)
-+			DrawNow(TRect(content + TPoint(aRects[i].x, aRects[i].y), TSize(aRects[i].w, aRects[i].h)));
++			{
++			const TRect r(TPoint(aRects[i].x, aRects[i].y), TSize(aRects[i].w, aRects[i].h));
++			if (i)
++				all.BoundingRect(r);
++			else
++				all = r;
++			}
++		all.Move(Content());
++		if (aCount)
++			DrawNow(all);
 +		}
 +	void EnterExit(TBool aEnter)
 +		{
 +		const TPoint p = PositionRelativeToScreen();
 +		(*TheEvents.pointer)(iCookie, QSYM_MOUSE, aEnter ? QSYM_POINTER_ENTER : QSYM_POINTER_LEAVE, 0, p.iX, p.iY, 0);
++		}
++	static void Wheel(const TWheelEvent& aEvent)
++		{
++		for (qsym_window* w = TheWindows; w; w = w->iNext)
++			if (TUint(TUintPtr(static_cast<CCoeControl*>(w))) == aEvent.iWindow)	// (handles have 32 bits)
++				(*TheEvents.wheel)(w->iCookie, aEvent.iSteps, aEvent.iScreen.iX, aEvent.iScreen.iY, Modifiers(aEvent.iModifiers, 0));
 +		}
 +	static TInt FrameTitle() { return CEikonEnv::Static()->TitleFont()->HeightInPixels() + 6; }
 +	TPoint Content() const { return iFramed ? TPoint(EBorder, FrameTitle()) : TPoint(); }
@@ -3500,6 +3550,7 @@ index 00000000..27e27820
 +	TUint iFlags;
 +	qsym_bitmap* iBitmap;
 +	TBool iHasFocus;
++	qsym_window* iNext;
 +private:
 +	void DrawFrame(CWindowGc& aGc, const TRect& aRect) const
 +		{
@@ -3652,7 +3703,12 @@ index 00000000..27e27820
 +// The control environment has no use for enter and exit; only the windows here ask for them
 +void CQtAppUi::HandleWsEventL(const TWsEvent& aEvent, CCoeControl* aDestination)
 +	{
-+	if (HasMouse && aDestination && TheEvents.pointer && (aEvent.Type() == EEventPointerEnter || aEvent.Type() == EEventPointerExit))
++	if (aEvent.Type() == KWheelEvent)
++		{
++		if (TheEvents.wheel)
++			qsym_window::Wheel(*reinterpret_cast<const TWheelEvent*>(aEvent.EventData()));
++		}
++	else if (HasMouse && aDestination && TheEvents.pointer && (aEvent.Type() == EEventPointerEnter || aEvent.Type() == EEventPointerExit))
 +		static_cast<qsym_window*>(aDestination)->EnterExit(aEvent.Type() == EEventPointerEnter);
 +	else
 +		CAknAppUi::HandleWsEventL(aEvent, aDestination);
@@ -3672,7 +3728,8 @@ index 00000000..27e27820
 +	CEikonEnv* env = new CEikonEnv;
 +	if (!env)
 +		return KErrNoMemory;
-+	TRAPD(r, StartL(env));
++	TInt r;
++	TRAP(r, StartL(env));
 +	if (r != KErrNone)
 +		{
 +		RDebug::Printf("[qphorepoc] the application framework does not start: %d", r);
@@ -3680,6 +3737,9 @@ index 00000000..27e27820
 +		User::SetTrapHandler(mine);
 +		return r;
 +		}
++	r = static_cast<RWheelSession&>(env->WsSession()).Take();		// without it a step of the wheel arrives as a short drag
++	if (r != KErrNone && r != KErrNotSupported)
++		RDebug::Printf("[qphorepoc] wheel: %d", r);
 +	TheFrameworkTrap = User::SetTrapHandler(mine);
 +	if (!mine)
 +		User::SetTrapHandler(TheFrameworkTrap);
