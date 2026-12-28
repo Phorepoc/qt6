@@ -131,6 +131,57 @@ static void sockets()
     }
 }
 
+// The other side closes while this one still sends: an error, not the end of the program
+static void closedPeer()
+{
+    for (const bool reset : { false, true }) {
+        QTcpServer s;
+        QTcpSocket c;
+        const bool up = s.listen(QHostAddress::LocalHost) && (c.connectToHost(QHostAddress::LocalHost, s.serverPort()), s.waitForNewConnection(5000)) && c.waitForConnected(5000);
+        QTcpSocket *peer = up ? s.nextPendingConnection() : nullptr;
+        CHECK("connection to a peer that closes", peer);
+        if (!peer)
+            continue;
+        const int fd = int(c.socketDescriptor());
+        char text[] = "flag";
+        iovec v = { text, 4 };
+        msghdr m = {};
+        m.msg_iov = &v;
+        m.msg_iovlen = 1;
+        errno = 0;
+        const long whole = ::sendmsg(fd, &m, MSG_NOSIGNAL);
+        const int error = errno;
+        const bool arrived = peer->waitForReadyRead(5000) && peer->readAll() == "flag";
+        qInfo("sendmsg() with MSG_NOSIGNAL: %ld, errno %d, arrived %d", whole, error, arrived);
+        CHECK("sendmsg() with MSG_NOSIGNAL", whole == 4 && arrived);
+        if (reset)
+            peer->abort();
+        else
+            peer->close();
+        long r = 0;
+        int calls = 0;
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 10000) {
+            errno = 0;
+            r = calls++ % 2 ? ::sendmsg(fd, &m, MSG_NOSIGNAL) : ::send(fd, text, 4, MSG_NOSIGNAL);
+            if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+                break;
+            QThread::msleep(20);
+        }
+        qInfo("after %s: call %d gives %ld, errno %d, %lld ms", reset ? "abort()" : "close()", calls, r, errno, clock.elapsed());
+        CHECK("an error from the closed connection", r < 0);
+        const QByteArray block(65536, 'x');
+        clock.restart();
+        while (c.state() == QAbstractSocket::ConnectedState && clock.elapsed() < 10000) {
+            c.write(block);
+            c.waitForBytesWritten(200);
+        }
+        qInfo("QTcpSocket: state %d, %s, %lld ms", int(c.state()), qPrintable(c.errorString()), clock.elapsed());
+        CHECK("QTcpSocket notices the closed connection", c.state() != QAbstractSocket::ConnectedState);
+    }
+}
+
 static void names()
 {
     for (const char *n : { "localhost", "example.com", "nothing.invalid" }) {
@@ -280,6 +331,11 @@ int main(int argc, char **argv)
     qInstallMessageHandler(trace);
     QCoreApplication app(argc, argv);
     qInfo("library paths %s", qPrintable(app.libraryPaths().join(u' ')));
+    closedPeer();
+    if (app.arguments().contains(u"-loopback"_s)) {
+        qInfo("done, %d failures", fails.loadRelaxed());
+        return fails.loadRelaxed();
+    }
     sockets();
     names();
     http("http://"_L1 + Server + ":18080"_L1, {});
