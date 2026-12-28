@@ -5,7 +5,7 @@
 version = 1
 
 [[annotations]]
-path = ["VERSION", ".gitignore"]
+path = ["VERSION", ".gitignore", "recipes/SOURCE.txt"]
 SPDX-FileCopyrightText = "The Phorepoc Authors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 

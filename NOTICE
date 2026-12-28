@@ -19,6 +19,7 @@ Not part of this repository, fetched or read at build time, each under its own l
 - C files of Phorepoc/cxxrt (os/src/cxxrt/compat): AGPL-3.0-only with the Phorepoc Build Output Exception 1.0. They are linked into every image.
 - The start code of programs and libraries, and the POSIX headers of the pdk (tools/toolchain/openc_posix, AGPL-3.0-only with the Phorepoc Build Output Exception 1.0). They are compiled into every image.
 - OpenSSL 3.5: Apache-2.0. Inside the TLS plug-in.
+- Only for a build with OPENGL=1: the headers of EGL and OpenGL ES (The Khronos Group, taken from Mesa): Apache-2.0 and MIT.
 - Headers and link files of Phorepoc OS (https://github.com/Phorepoc/core): EPL-1.0 and EPL-2.0, and the licences named there.
 
 A package with binaries of this port has to carry the notices and licence texts of all these parts, and for Qt the texts of LGPL-3.0 and GPL-3.0 and the corresponding source or an offer of it. This repository contains no binaries.

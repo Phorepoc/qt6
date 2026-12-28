@@ -26,14 +26,14 @@ text() {
 	sleep 1
 }
 stop() { vbox controlvm "$VM" poweroff; }
-# made once: 1 GB, 2 processors, the serial port into a file, a disk and a DVD drive on IDE, an Intel network card behind NAT, no sound
+# made once (ACCEL3D=on at the start: with 3D): 1 GB, 2 processors, the serial port into a file, a disk and a DVD drive on IDE, an Intel network card behind NAT, no sound
 machine() {
 	vbox showvminfo "$VM" > /dev/null 2>&1 || {
 		vbox createvm --name "$VM" --ostype Other_64 --register > /dev/null
 		vbox storagectl "$VM" --name IDE --add ide
 	}
 	vbox modifyvm "$VM" --memory 1024 --cpus 2 --ioapic on --boot1 dvd --boot2 none --rtc-use-utc on --graphicscontroller vmsvga \
-		--accelerate3d off --vram 16 --nic1 nat --nictype1 82540EM --audio-enabled on --audio-driver null --audio-controller ac97 \
+		--accelerate3d "${ACCEL3D:-off}" --vram $([ "${ACCEL3D:-off}" = on ] && echo 128 || echo 16) --nic1 nat --nictype1 82540EM --audio-enabled on --audio-driver null --audio-controller ac97 \
 		--uart1 0x3F8 4 --uartmode1 file "$QW/vm/serial.log"
 	vbox setextradata "$VM" CustomVideoMode1 640x360x32
 	vbox setextradata "$VM" CustomVideoMode2 1280x720x32

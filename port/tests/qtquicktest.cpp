@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // qtquicktest.cpp -- Qt Quick with the software renderer: a window with a rectangle, text and mouse areas; the scene is compiled from its
-// source at the start
+// source at the start. "qtquicktest gl": the same with OpenGL ES, for comparison
 #include <QtQuick>
 #include <phq_native.h>
 
@@ -55,7 +55,12 @@ int main(int argc, char **argv)
     qInstallMessageHandler(trace);
     const long long ram = native_free_ram();
     const int heap = native_heap_used();
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    const bool gl = argc > 1 && !strcmp(argv[1], "gl");
+    QQuickWindow::setGraphicsApi(gl ? QSGRendererInterface::OpenGL : QSGRendererInterface::Software);
+    if (gl) {
+        QQuickWindow::setSceneGraphBackend("rhi"_L1);             // (alone, setGraphicsApi() does not change the default of the platform)
+        QLoggingCategory::setFilterRules("qt.scenegraph.general=true\nqt.rhi.general=true"_L1);
+    }
     QGuiApplication app(argc, argv);
     QElapsedTimer clock;
     clock.start();
@@ -81,7 +86,7 @@ int main(int argc, char **argv)
     QElapsedTimer gap;
     QObject::connect(&view, &QQuickWindow::frameSwapped, &view, [&] {
         if (++frames == 1)
-            qInfo("first frame after %lld ms, renderer: %s", clock.elapsed(), view.rendererInterface()->graphicsApi() == QSGRendererInterface::Software ? "software" : "other");
+            qInfo("first frame after %lld ms, renderer: %s", clock.elapsed(), view.rendererInterface()->graphicsApi() == QSGRendererInterface::Software ? "software" : view.rendererInterface()->graphicsApi() == QSGRendererInterface::OpenGL ? "OpenGL ES" : "other");
         if (gap.isValid())
             gaps.append(gap.nsecsElapsed());
         gap.start();

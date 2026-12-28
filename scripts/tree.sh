@@ -16,5 +16,8 @@ for f in ${SYSLIBS:-euser hal efsrv bafl libc libm libpthread libdl pheeh charco
 		${CROSS}objcopy --strip-debug $SB/${ARCH}img/$r.elf $SYSIMG/$r.elf; cp $SB/${ARCH}img/$r.lp64.def $SYSIMG/
 	else echo "no $r"; fi
 done
+# the headers of OpenGL ES and EGL (Khronos, by way of Mesa), and the two libraries as files that CMake can find
+mkdir -p $SYSIMG/gl; for d in EGL GLES2 GLES3 KHR; do cp -r ${MESA:-$T/mesa-symbian/mesa}/include/$d $SYSIMG/gl/; done
+touch $SYSIMG/libEGL.dll $SYSIMG/libGLESv2.dll
 cp $SB/ehrt-$ARCH/libgcc_eh.a $SB/ehrt-$ARCH/libsupc++.a $OUT/
 ls $SYSIMG | wc -l; du -sh $SYSIMG

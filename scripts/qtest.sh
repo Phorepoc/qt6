@@ -21,7 +21,7 @@ if grep -qE '#include <Qt(Widgets|Gui|Svg|SvgWidgets|Qml|Quick)>' $S; then
 	CXXN="bash /q/scripts/native.sh"; GUI=1; UID2="--uid2 0x100039CE"		# KUidApp
 fi
 D=/tmp/$N; mkdir -p $D
-INC="-I$I/include -I/qt/src/qtbase/mkspecs/phorepoc-g++"; for m in $MODS; do INC="$INC -I$I/include/$m"; done
+INC="-I$I/include -I/qt/src/qtbase/mkspecs/phorepoc-g++"; grep -q "QT_FEATURE_opengl 1" $I/include/QtGui/qtgui-config.h && INC="$INC -I$SYSIMG/gl"; for m in $MODS; do INC="$INC -I$I/include/$m"; done
 # (a module of which only single libraries are built is not installed)
 for b in $BS; do [ -d $b/include ] && for m in . $MODS; do [ -d $b/include/$m ] && INC="$INC -I$b/include/$m"; done; done
 /qt/host/libexec/moc -D__symbian__ -DQ_OS_UNIX $INC -I/q/port/include $S -o $D/$N.moc

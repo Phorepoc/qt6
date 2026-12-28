@@ -26,7 +26,7 @@ export V SYSTEM
 has() { case " $SYSTEM " in *" $1 "*) return 0 ;; esac; return 1; }
 mkdir -p "$W" "$OUT" "$IMG"
 export P64_ARCH=$ARCH P64_PDK=$PHOREPOC_PDK P64_RT=$W/rt P64_SYSIMG=$SYSIMG P64_IMG=$IMG P64_LIBS=$IMG:$OUT P64_DEFS=/q/port/defs/$ARCH$V
-export PHE_TOOLS=$W/bin PHE_SYSROOT=/qt/inst-$ARCH
+export PHE_TOOLS=$W/bin PHE_SYSROOT=/qt/inst-$ARCH$V
 # Every build is watched: it ends when the disk of the containers has less than MINFREE MiB free or the work volume more than MAXVOL MiB
 ninja() {
 	command ninja "$@" & local p=$! free used

@@ -1614,10 +1614,10 @@ index dd7b28d8..fd41dea9 100644
  endif()
 diff --git a/src/plugins/platforms/phorepoc/CMakeLists.txt b/src/plugins/platforms/phorepoc/CMakeLists.txt
 new file mode 100644
-index 00000000..5432cd4d
+index 00000000..8141105c
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/CMakeLists.txt
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,45 @@
 +# Copyright (C) 2026 The Phorepoc Authors
 +# SPDX-License-Identifier: BSD-3-Clause
 +
@@ -1655,6 +1655,14 @@ index 00000000..5432cd4d
 +target_link_libraries(QPhorepocIntegrationPlugin PRIVATE
 +    -lavkon -leikcoctl -leikcore -lcone -lws32 -lfbscli -lgdi -lapparc -lapgrfx
 +    -lfepbase -laknskins -leikctl -letext -lbafl -lestor -lefsrv -lbitgdi)
++
++qt_internal_extend_target(QPhorepocIntegrationPlugin CONDITION QT_FEATURE_opengl AND QT_FEATURE_egl
++    SOURCES
++        qphorepocopengl.cpp qphorepocopengl.h
++    LIBRARIES
++        EGL::EGL
++        GLESv2::GLESv2
++)
 diff --git a/src/plugins/platforms/phorepoc/main.cpp b/src/plugins/platforms/phorepoc/main.cpp
 new file mode 100644
 index 00000000..432748d5
@@ -2147,10 +2155,10 @@ index 00000000..5081878f
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.cpp b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
 new file mode 100644
-index 00000000..b631bd8d
+index 00000000..a037b1e1
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,744 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -2230,6 +2238,12 @@ index 00000000..b631bd8d
 +    case WindowActivation:
 +    case ApplicationState:
 +        return true;
++#if QT_CONFIG(opengl)
++    case OpenGL:
++        return true;
++#endif
++    case RhiBasedRendering:                     // Qt Quick draws in software unless QQuickWindow::setSceneGraphBackend("rhi") or
++        return false;                           // QT_QUICK_BACKEND=rhi asks for OpenGL ES
 +    default:
 +        return QPlatformIntegration::hasCapability(cap);
 +    }
@@ -2443,7 +2457,8 @@ index 00000000..b631bd8d
 +    const Qt::WindowType type = window()->type();
 +    alpha = window()->format().alphaBufferSize() > 0;
 +    int error;
-+    native = qsym_window_new(this, (alpha ? QSYM_WINDOW_ALPHA : 0) | (type == Qt::Popup || type == Qt::ToolTip ? QSYM_WINDOW_POPUP : 0), &error);
++    const bool openGL = window()->surfaceType() == QSurface::OpenGLSurface;
++    native = qsym_window_new(this, (alpha ? QSYM_WINDOW_ALPHA : 0) | (openGL ? QSYM_WINDOW_OPENGL : 0) | (type == Qt::Popup || type == Qt::ToolTip ? QSYM_WINDOW_POPUP : 0), &error);
 +    if (!native)
 +        qFatal("no window from the window server: error %d", error);
 +    if (parent())
@@ -2462,6 +2477,9 @@ index 00000000..b631bd8d
 +QPhorepocWindow::~QPhorepocWindow()
 +{
 +    QPhorepocIntegration::instance()->windows().removeOne(this);
++#if QT_CONFIG(opengl)
++    dropEglSurface();
++#endif
 +    qsym_window_delete(native);
 +}
 +
@@ -2887,10 +2905,10 @@ index 00000000..b631bd8d
 +QT_END_NAMESPACE
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.h b/src/plugins/platforms/phorepoc/qphorepocintegration.h
 new file mode 100644
-index 00000000..d0be197f
+index 00000000..8dc66307
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.h
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,216 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -2910,6 +2928,10 @@ index 00000000..d0be197f
 +#include <QtGui/qpointingdevice.h>
 +#include <QtCore/qhash.h>
 +#include <QtCore/qmap.h>
++
++#if QT_CONFIG(opengl)
++#include <QtGui/private/qt_egl_p.h>
++#endif
 +
 +#include <memory>
 +#include <optional>
@@ -2967,6 +2989,9 @@ index 00000000..d0be197f
 +    void setFocused(bool on);
 +    qsym_window *nativeWindow() const { return native; }
 +    bool hasAlpha() const { return alpha; }
++#if QT_CONFIG(opengl)
++    EGLSurface eglSurface(EGLConfig config);
++#endif
 +
 +private:
 +    void applyState();
@@ -2974,6 +2999,10 @@ index 00000000..d0be197f
 +    bool framed() const;
 +
 +    qsym_window *native = nullptr;
++#if QT_CONFIG(opengl)
++    void dropEglSurface();
++    EGLSurface surface = EGL_NO_SURFACE;
++#endif
 +    Qt::WindowStates state = Qt::WindowNoState;
 +    QRect normalGeometry;
 +    QString title;
@@ -3051,6 +3080,10 @@ index 00000000..d0be197f
 +    void destroy() override;
 +    QPlatformWindow *createPlatformWindow(QWindow *window) const override;
 +    QPlatformBackingStore *createPlatformBackingStore(QWindow *window) const override;
++#if QT_CONFIG(opengl)
++    QPlatformOpenGLContext *createPlatformOpenGLContext(QOpenGLContext *context) const override;
++    QPlatformOffscreenSurface *createPlatformOffscreenSurface(QOffscreenSurface *surface) const override;
++#endif
 +    QAbstractEventDispatcher *createEventDispatcher() const override;
 +    QPlatformFontDatabase *fontDatabase() const override { return &fonts; }
 +    QStringList themeNames() const override { return { QStringLiteral("phorepoc") }; }
@@ -3094,10 +3127,10 @@ index 00000000..d0be197f
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative.h b/src/plugins/platforms/phorepoc/qphorepocnative.h
 new file mode 100644
-index 00000000..12af44a2
+index 00000000..6a7d1022
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3130,7 +3163,7 @@ index 00000000..12af44a2
 +enum { QSYM_MOD_SHIFT = 1, QSYM_MOD_CONTROL = 2, QSYM_MOD_ALT = 4, QSYM_MOD_META = 8, QSYM_MOD_KEYPAD = 16 };
 +enum qsym_pointer { QSYM_POINTER_DOWN, QSYM_POINTER_MOVE, QSYM_POINTER_UP, QSYM_POINTER_ENTER, QSYM_POINTER_LEAVE };
 +enum { QSYM_MOUSE = -1 };      // the id of a pointer that is a mouse: it has buttons, 1 left, 2 middle, 3 right, and moves without one, too
-+enum { QSYM_WINDOW_ALPHA = 1, QSYM_WINDOW_POPUP = 2 };      // of qsym_window_new
++enum { QSYM_WINDOW_ALPHA = 1, QSYM_WINDOW_POPUP = 2, QSYM_WINDOW_OPENGL = 4 };      // of qsym_window_new; OPENGL: EGL has the content
 +
 +// called in the thread of the application, from its active scheduler
 +struct qsym_events
@@ -3199,6 +3232,7 @@ index 00000000..12af44a2
 +typedef struct qsym_window qsym_window;
 +qsym_window *qsym_window_new(void *cookie, unsigned flags, int *error);
 +void qsym_window_delete(qsym_window *w);
++void *qsym_window_native(qsym_window *w);                   // the window server's: what EGL takes
 +void qsym_window_geometry(qsym_window *w, const struct qsym_rect *r);       // of the content; a frame is around it
 +int qsym_frame_metrics(int *border);                        // the height of a frame's title, and its width at the other sides
 +void qsym_window_frame(qsym_window *w, int on, const unsigned short *title, int length);
@@ -3220,10 +3254,10 @@ index 00000000..12af44a2
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
 new file mode 100644
-index 00000000..3e8219b8
+index 00000000..27e27820
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,594 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3490,6 +3524,8 @@ index 00000000..3e8219b8
 +		const TPoint content = Content();
 +		if (iFramed)
 +			DrawFrame(gc, aRect);
++		if (iFlags & QSYM_WINDOW_OPENGL)
++			return;
 +		if (!iBitmap)
 +			{
 +			TRect inside(Rect());
@@ -3729,6 +3765,11 @@ index 00000000..3e8219b8
 +	delete w;
 +	}
 +
++void* qsym_window_native(qsym_window* w)
++	{
++	return static_cast<RWindow*>(w->DrawableWindow());
++	}
++
 +void qsym_window_geometry(qsym_window* w, const qsym_rect* r)
 +	{
 +	w->SetContentRect(TRect(TPoint(r->x, r->y), TSize(r->w, r->h)));
@@ -3811,6 +3852,105 @@ index 00000000..3e8219b8
 +	}
 +
 +} // extern "C"
+diff --git a/src/plugins/platforms/phorepoc/qphorepocopengl.cpp b/src/plugins/platforms/phorepoc/qphorepocopengl.cpp
+new file mode 100644
+index 00000000..2235e439
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocopengl.cpp
+@@ -0,0 +1,62 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "qphorepocopengl.h"
++#include "qphorepocintegration.h"
++
++#include <QtGui/private/qeglpbuffer_p.h>
++#include <QtGui/qoffscreensurface.h>
++
++QT_BEGIN_NAMESPACE
++
++EGLDisplay QPhorepocGLContext::theDisplay()
++{
++    static const EGLDisplay display = [] {
++        const EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
++        EGLint major, minor;
++        if (d == EGL_NO_DISPLAY || !eglInitialize(d, &major, &minor)) {
++            qWarning("qphorepoc: no EGL display: error 0x%x", eglGetError());
++            return EGLDisplay(EGL_NO_DISPLAY);
++        }
++        return d;
++    }();
++    return display;
++}
++
++EGLSurface QPhorepocGLContext::eglSurfaceForPlatformSurface(QPlatformSurface *surface)
++{
++    if (surface->surface()->surfaceClass() == QSurface::Offscreen)
++        return static_cast<QEGLPbuffer *>(surface)->pbuffer();
++    return static_cast<QPhorepocWindow *>(surface)->eglSurface(eglConfig());
++}
++
++// One surface for the window's life; EGL follows the window's size at the next frame
++EGLSurface QPhorepocWindow::eglSurface(EGLConfig config)
++{
++    if (surface == EGL_NO_SURFACE) {
++        surface = eglCreateWindowSurface(QPhorepocGLContext::theDisplay(), config, EGLNativeWindowType(qsym_window_native(native)), nullptr);
++        if (surface == EGL_NO_SURFACE)
++            qWarning("qphorepoc: no EGL surface for the window: error 0x%x", eglGetError());
++    }
++    return surface;
++}
++
++void QPhorepocWindow::dropEglSurface()
++{
++    if (surface != EGL_NO_SURFACE)
++        eglDestroySurface(QPhorepocGLContext::theDisplay(), std::exchange(surface, EGL_NO_SURFACE));
++}
++
++QPlatformOpenGLContext *QPhorepocIntegration::createPlatformOpenGLContext(QOpenGLContext *context) const
++{
++    if (QPhorepocGLContext::theDisplay() == EGL_NO_DISPLAY)
++        return nullptr;
++    return new QPhorepocGLContext(context->format(), context->shareHandle());
++}
++
++QPlatformOffscreenSurface *QPhorepocIntegration::createPlatformOffscreenSurface(QOffscreenSurface *surface) const
++{
++    return new QEGLPbuffer(QPhorepocGLContext::theDisplay(), surface->requestedFormat(), surface);
++}
++
++QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/phorepoc/qphorepocopengl.h b/src/plugins/platforms/phorepoc/qphorepocopengl.h
+new file mode 100644
+index 00000000..acc78c63
+--- /dev/null
++++ b/src/plugins/platforms/phorepoc/qphorepocopengl.h
+@@ -0,0 +1,25 @@
++// Copyright (C) 2026 The Phorepoc Authors
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#ifndef QPHOREPOCOPENGL_H
++#define QPHOREPOCOPENGL_H
++
++#include <QtGui/private/qeglplatformcontext_p.h>
++
++QT_BEGIN_NAMESPACE
++
++// OpenGL ES over the system's EGL. A native window is an RWindow; its surface is composed behind what the window server draws into it.
++class QPhorepocGLContext : public QEGLPlatformContext
++{
++public:
++    QPhorepocGLContext(const QSurfaceFormat &format, QPlatformOpenGLContext *share) : QEGLPlatformContext(format, share, theDisplay()) {}
++
++    static EGLDisplay theDisplay();             // initialized at the first call; EGL_NO_DISPLAY: there is none
++
++protected:
++    EGLSurface eglSurfaceForPlatformSurface(QPlatformSurface *surface) override;
++};
++
++QT_END_NAMESPACE
++
++#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepoctext_p.h b/src/plugins/platforms/phorepoc/qphorepoctext_p.h
 new file mode 100644
 index 00000000..7c7661e9

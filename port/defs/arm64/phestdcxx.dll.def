@@ -6549,3 +6549,4 @@ __gcclibcxx_demangle_callback
 __gxx_personality_v0
 __once_proxy
 hypotf
+__cxa_finalize

@@ -29,6 +29,13 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 if(NOT CMAKE_FIND_ROOT_PATH)
     set(CMAKE_FIND_ROOT_PATH "$ENV{PHE_SYSROOT}")
 endif()
+# OpenGL ES and EGL of the system, for a Qt that is built with them (tree.sh makes these files)
+foreach(name EGL GLESv2)
+    if(EXISTS "$ENV{P64_SYSIMG}/lib${name}.dll")
+        set(${name}_LIBRARY "$ENV{P64_SYSIMG}/lib${name}.dll" CACHE FILEPATH "")
+        set(${name}_INCLUDE_DIR "$ENV{P64_SYSIMG}/gl" CACHE PATH "")
+    endif()
+endforeach()
 # a configure check links a real program: p64ld refuses a name no library has, so a function check tells the truth
 set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
 # native C++ for the application framework (the plug-in of the platform): its own headers, 2-byte wchar_t

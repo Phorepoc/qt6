@@ -7,12 +7,15 @@
 bash /q/scripts/sync.sh qtbase || exit 1
 B=/qt/qtbase-$ARCH$V; mkdir -p $B; cd $B
 SSL=$T/build/tls/openssl-$ARCH	# the system's OpenSSL
+# OPENGL=1: OpenGL ES 2 and EGL of the system (tree.sh has the headers in $SYSIMG/gl)
+GL="-DFEATURE_opengl=OFF -DINPUT_opengl=no -DFEATURE_egl=OFF"
+[ -z "${OPENGL:-}" ] || GL="-DINPUT_opengl=es2 -DFEATURE_egl=ON -DFEATURE_opengles3=OFF"
 if [ "${1:-}" = configure ] || [ ! -f build.ninja ]; then
 	rm -rf $B/*;
 	cmake -G Ninja /qt/src/qtbase -DCMAKE_TOOLCHAIN_FILE=/q/port/cmake/phorepoc-toolchain.cmake -DQT_HOST_PATH=/qt/host \
-		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/qt/inst-$ARCH -DBUILD_SHARED_LIBS=ON \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/qt/inst-$ARCH$V -DBUILD_SHARED_LIBS=ON \
 		-DQT_BUILD_TESTS=OFF -DQT_BUILD_EXAMPLES=OFF -DQT_GENERATE_SBOM=OFF -DQT_QMAKE_TARGET_MKSPEC=phorepoc-g++ \
-		-DFEATURE_gui=ON -DFEATURE_widgets=ON -DFEATURE_printsupport=OFF -DFEATURE_opengl=OFF -DINPUT_opengl=no -DFEATURE_vulkan=OFF -DFEATURE_egl=OFF -DFEATURE_xcb=OFF -DFEATURE_xkbcommon=OFF -DFEATURE_linuxfb=OFF -DFEATURE_vnc=OFF -DFEATURE_fontconfig=OFF -DFEATURE_libinput=OFF -DFEATURE_evdev=OFF -DFEATURE_libudev=OFF -DFEATURE_tslib=OFF \
+		-DFEATURE_gui=ON -DFEATURE_widgets=ON -DFEATURE_printsupport=OFF $GL -DFEATURE_vulkan=OFF -DFEATURE_xcb=OFF -DFEATURE_xkbcommon=OFF -DFEATURE_linuxfb=OFF -DFEATURE_vnc=OFF -DFEATURE_fontconfig=OFF -DFEATURE_libinput=OFF -DFEATURE_evdev=OFF -DFEATURE_libudev=OFF -DFEATURE_tslib=OFF \
 		-DFEATURE_system_freetype=OFF -DFEATURE_system_harfbuzz=OFF -DFEATURE_system_png=OFF -DFEATURE_system_jpeg=OFF -DFEATURE_sessionmanager=OFF -DFEATURE_wayland=OFF -DFEATURE_sql=OFF -DFEATURE_dbus=OFF -DFEATURE_testlib=OFF -DFEATURE_network=ON -DFEATURE_system_proxies=OFF -DFEATURE_libproxy=OFF -DFEATURE_gssapi=OFF -DFEATURE_sspi=OFF -DFEATURE_brotli=OFF \
 		-DINPUT_openssl=linked -DFEATURE_openssl_hash=OFF -DOPENSSL_INCLUDE_DIR=$T/build/thirdparty/include/openssl3-$ARCH -DOPENSSL_SSL_LIBRARY=$SSL/libssl.a -DOPENSSL_CRYPTO_LIBRARY=$SSL/libcrypto.a -DFEATURE_xml=OFF -DFEATURE_concurrent=OFF \
 		-DFEATURE_process=OFF -DFEATURE_glib=OFF -DFEATURE_icu=OFF -DFEATURE_reduce_relocations=OFF \
