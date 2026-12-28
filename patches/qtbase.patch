@@ -2155,10 +2155,10 @@ index 00000000..5081878f
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.cpp b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
 new file mode 100644
-index 00000000..a037b1e1
+index 00000000..98f3bdb7
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.cpp
-@@ -0,0 +1,744 @@
+@@ -0,0 +1,751 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -2608,8 +2608,10 @@ index 00000000..a037b1e1
 +            qsym_bitmap_delete(b);
 +        b = nullptr;
 +    }
++    for (QRegion &r : missing)
++        r = QRegion();
++    current = 0;
 +    shown = false;
-+    painted = QRegion();
 +}
 +
 +void QPhorepocBackingStore::resize(const QSize &newSize, const QRegion &)
@@ -2622,8 +2624,10 @@ index 00000000..a037b1e1
 +    if (size.isEmpty())
 +        return;
 +    alpha = window()->format().alphaBufferSize() > 0;
-+    static const bool two = qEnvironmentVariableIntValue("QT_QPA_PHOREPOC_BITMAPS") == 2;
-+    count = two ? 2 : 1;
++    // The window server reads the bitmap after flush() has returned. With a single one it can find the next frame in it already, inside the
++    // old one's region: items that move are cut at the side they move to.
++    static const int wanted = qEnvironmentVariableIntValue("QT_QPA_PHOREPOC_BITMAPS");
++    count = wanted >= 1 && wanted <= MaxBitmaps ? wanted : 2;
 +    for (int i = 0; i < count; ++i) {
 +        int error;
 +        bitmaps[i] = qsym_bitmap_new(size.width(), size.height(), alpha, &error);
@@ -2640,12 +2644,12 @@ index 00000000..a037b1e1
 +    if (!bitmaps[0])
 +        return;                                 // (reported by resize; painting then goes to a null image)
 +    int stride;
-+    if (shown && count == 2) {
-+        const int next = 1 - current;
-+        const QRegion missing = painted - region;       // (what is painted now needs no copy)
++    if (shown && count > 1) {
++        const int next = (current + 1) % count;
++        const QRegion old = missing[next] - region;     // (what is painted now needs no copy)
 +        const auto *from = static_cast<const uchar *>(qsym_bitmap_begin(bitmaps[current], &stride));
 +        auto *to = static_cast<uchar *>(qsym_bitmap_begin(bitmaps[next], &stride));
-+        for (const QRect &r : missing.intersected(QRect(QPoint(), size))) {
++        for (const QRect &r : old.intersected(QRect(QPoint(), size))) {
 +            for (int y = r.top(); y <= r.bottom(); ++y) {
 +                const qsizetype at = qsizetype(y) * stride + r.left() * 4;
 +                memcpy(to + at, from + at, size_t(r.width()) * 4);
@@ -2653,11 +2657,14 @@ index 00000000..a037b1e1
 +        }
 +        qsym_bitmap_end(bitmaps[next]);
 +        qsym_bitmap_end(bitmaps[current]);
++        missing[next] = QRegion();
 +        current = next;
 +        shown = false;
-+        painted = QRegion();
 +    }
-+    painted += region;
++    for (int i = 0; i < count; ++i) {
++        if (i != current)
++            missing[i] += region;
++    }
 +    void *bits = qsym_bitmap_begin(bitmaps[current], &stride);
 +    image = QImage(static_cast<uchar *>(bits), size.width(), size.height(), stride,
 +                   alpha ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
@@ -2905,10 +2912,10 @@ index 00000000..a037b1e1
 +QT_END_NAMESPACE
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.h b/src/plugins/platforms/phorepoc/qphorepocintegration.h
 new file mode 100644
-index 00000000..8dc66307
+index 00000000..632c4210
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.h
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,217 @@
 +// Copyright (C) 2026 The Phorepoc Authors
 +// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 +
@@ -3030,11 +3037,12 @@ index 00000000..8dc66307
 +private:
 +    void drop();
 +
-+    qsym_bitmap *bitmaps[2] = {};
++    enum { MaxBitmaps = 3 };
++    qsym_bitmap *bitmaps[MaxBitmaps] = {};
++    QRegion missing[MaxBitmaps];                // what was painted into others and is not in this one yet
 +    int count = 1;
 +    int current = 0;                            // the one that is painted, or was last
 +    bool shown = false;                         // the current one is on the screen
-+    QRegion painted;                            // in it, since the change: what the other one does not have yet
 +    QImage image;                               // the current bitmap's pixels while painting
 +    QSize size;
 +    bool alpha = false;
