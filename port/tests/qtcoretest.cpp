@@ -82,7 +82,11 @@ static void files()
     CHECK("open for map", map.open(QIODevice::ReadOnly));
     const uchar *m = map.map(0, 14);
     qInfo("QFile::map: %s", m ? "works" : qPrintable(map.errorString()));
-    map.close();                    // the file server deletes no open file
+    if (m) {
+        CHECK("what is mapped", memcmp(m, "line 1\nline 2\n", 14) == 0);
+        CHECK("QFile::unmap", map.unmap(const_cast<uchar *>(m)));
+    }
+    map.close();                    // the file server deletes no file that is open or mapped
     {
         const QByteArray tmp = QDir::tempPath().toUtf8(), d2 = dir.toUtf8();
         struct { QByteArray name; int flags, mode; } tries[] = {
@@ -113,7 +117,19 @@ static void files()
     QLockFile lock(dir + "/lock"_L1), second(dir + "/lock"_L1);
     CHECK("QLockFile", lock.tryLock() && !second.tryLock(100));
     lock.unlock();
-    CHECK("removeRecursively", QDir(dir).removeRecursively() && !QDir(dir).exists());
+    const bool removed = QDir(dir).removeRecursively() && !QDir(dir).exists();
+    if (!removed) {
+        for (const QFileInfo &left : QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+            errno = 0;
+            const QByteArray path = left.filePath().toUtf8();
+            const int r = left.isDir() ? ::rmdir(path.constData()) : ::unlink(path.constData());
+            qInfo("left: %s, %lld bytes, deleting it again gives %d, errno %d", path.constData(), left.size(), r, errno);
+        }
+        errno = 0;
+        const int r = ::rmdir(dir.toUtf8().constData());
+        qInfo("rmdir %s: %d, errno %d", qPrintable(dir), r, errno);
+    }
+    CHECK("removeRecursively", removed);
     for (const QStorageInfo &v : QStorageInfo::mountedVolumes())
         qInfo("volume %s '%s' %s: %lld of %lld bytes free%s", qPrintable(v.rootPath()), qPrintable(v.name()), v.fileSystemType().constData(), v.bytesFree(), v.bytesTotal(), v.isReadOnly() ? ", read only" : "");
     CHECK("QStorageInfo", QStorageInfo("C:/Data"_L1).bytesTotal() > 1000000 && QStorageInfo("Z:/sys/bin"_L1).isReadOnly());
