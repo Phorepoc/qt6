@@ -51,7 +51,7 @@ jobs:
 
   package:
     needs: version
-    uses: Phorepoc/pdk/.github/workflows/package.yml@5c12177b400edc589456099d4d975008efe9b7e4
+    uses: Phorepoc/pdk/.github/workflows/package.yml@0646df7a38d5345ddedfe7fe512289a281ca864f
     with:
       version: ${{ needs.version.outputs.version }}
     permissions:
@@ -88,6 +88,6 @@ jobs:
           fi
           gh release upload "$VERSION" out/* -R "${{ github.repository }}" --clobber
       - name: Refresh the Catalogue index
-        uses: Phorepoc/pdk/.github/actions/index-refresh@5c12177b400edc589456099d4d975008efe9b7e4
+        uses: Phorepoc/pdk/.github/actions/index-refresh@0646df7a38d5345ddedfe7fe512289a281ca864f
         with:
           token: ${{ secrets.INDEX_DISPATCH_TOKEN }}
