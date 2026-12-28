@@ -3,8 +3,7 @@
 //
 // phq_socket.cxx -- POSIX calls of the network that the C library has with gaps, so that programs can use them as elsewhere:
 //   getaddrinfo   the library's cuts IPv6 addresses; this one asks the resolver of the TCP/IP stack
-//   sendmsg       the library's ignores ancillary data (hop limit, source address) without a word: refused here with EOPNOTSUPP; the
-//                 system knows no MSG_NOSIGNAL (and sends no signal)
+//   sendmsg       the library's ignores ancillary data (hop limit, source address) without a word: refused here with EOPNOTSUPP
 //   recvmsg       the library's tells no sender; here one buffer, the sender, and no ancillary data
 //   uname         the library's fails when the device has no host name
 #include <arpa/inet.h>
@@ -147,9 +146,6 @@ extern "C" ssize_t sendmsg(int fd, const msghdr *msg, int flags)
         errno = EOPNOTSUPP;
         return -1;
     }
-#ifdef MSG_NOSIGNAL
-    flags &= ~MSG_NOSIGNAL;             // sendto() fails with a flag it does not know
-#endif
     // a datagram has to go in one call
     size_t all = 0;
     for (int i = 0; i < int(msg->msg_iovlen); ++i)
