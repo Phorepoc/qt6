@@ -8,7 +8,8 @@ set -e
 C="$W/bin/pp-g++ -std=gnu++20 -O2"
 L="python3 /q/port/toolchain/p64ld.py"
 $C -DPHQ_DLL -c /q/port/tests/dllendtest.cpp -o /tmp/l.o
-$L --dll --uid3 0xE7016A1D -o $IMG/dllendtest.dll /tmp/l.o
+echo dllend_use > /tmp/dllendtest.dll.def	# the program asks for number 1
+$L --dll --uid3 0xE7016A1D --defs /tmp -o $IMG/dllendtest.dll /tmp/l.o
 $C -c /q/port/tests/dllendtest.cpp -o /tmp/p.o
 $L --exe --uid3 0xE7016A1E --heap 0x100000,0x4000000 --stack 0x14000 -o $IMG/dllendtest.exe /tmp/p.o
 $W/bin/sym-g++ -I/q/port/include -c /q/port/tests/ldrprobe.cpp -o /tmp/r.o
