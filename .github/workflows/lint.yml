@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - name: Conventional Commit subjects
         run: |
-          curl -fsSL --retry 5 --retry-all-errors -o /tmp/commit_lint.sh "https://raw.githubusercontent.com/${{ github.repository_owner }}/pdk/5c12177b400edc589456099d4d975008efe9b7e4/tools/ci/commit_lint.sh"
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/commit_lint.sh "https://raw.githubusercontent.com/${{ github.repository_owner }}/pdk/89d08f61668069562817e1a3d7584beb450a0ae1/tools/ci/commit_lint.sh"
           sh /tmp/commit_lint.sh "${{ github.event.before }}" "${{ github.sha }}"
   layering:
-    uses: Phorepoc/pdk/.github/workflows/layering.yml@5c12177b400edc589456099d4d975008efe9b7e4
+    uses: Phorepoc/pdk/.github/workflows/layering.yml@89d08f61668069562817e1a3d7584beb450a0ae1
