@@ -13,7 +13,7 @@ K=2                                                  # the 64-bit image shows tw
 mkdir -p "$Q/vm" "$Q/shots"
 vbox() { "$VBOXMANAGE" "$@"; }
 code() { vbox controlvm "$VM" keyboardputscancode "$@" > /dev/null; sleep 0.4; }
-mouse() { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$QW/scripts/mouse.ps1" $(($1 * K)) $(($2 * K)) "${3:-0}" "${4:-0}" "$VM"; }
+mouse() { powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$QW/scripts/mouse.ps1" -X $(($1 * K)) -Y $(($2 * K)) -Buttons "${3:-0}" -Wheel "${4:-0}" -Vm "$VM"; }	# (by name: PowerShell takes a bare -2 for the name of a parameter)
 tap() { mouse "$1" "$2" 1; sleep "${3:-2}"; }
 shot() { vbox controlvm "$VM" screenshotpng "$QW/shots/$1.png" 2> /dev/null; echo "shots/$1.png"; }
 # (the system has a British keyboard: the key of a backslash is another one than VirtualBox takes)
@@ -76,7 +76,7 @@ shot) shot "$2" ;;
 tap) tap "$2" "$3" "$4" ;;
 code) shift; code "$@" ;;
 mouse) shift; mouse "$@" ;;
-drag) powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$QW/scripts/mouse.ps1" $(($2 * K)) $(($3 * K)) 1 0 "$VM" $(($4 * K)) $(($5 * K)) ;;
+drag) powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$QW/scripts/mouse.ps1" -X $(($2 * K)) -Y $(($3 * K)) -Buttons 1 -Vm "$VM" -ToX $(($4 * K)) -ToY $(($5 * K)) ;;
 text) text "$2" ;;
 log) tr -d '\0' < "$L" | grep -aE "${2:-.}" | tail -${N:-40} | cut -c1-240 ;;
 stop) stop ;;

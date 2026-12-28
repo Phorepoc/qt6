@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # mouse.ps1 X Y [BUTTONS [WHEEL]] -- (on the PC) the mouse of the port's VM through the VirtualBox COM API: move to the screen's pixel, press and
-# release BUTTONS (1 left, 2 right, 4 middle), turn the wheel. With -ToX and -ToY: hold the button and move there in 200 ms
+# release BUTTONS (1 left, 2 right, 4 middle), turn the wheel (> 0 = towards the user; negative numbers only as -Wheel -2). With -ToX and -ToY: hold the button and move there in 200 ms
 param([int]$X, [int]$Y, [int]$Buttons = 0, [int]$Wheel = 0, [string]$Vm = "Phorepoc-qt6", [int]$ToX = -1, [int]$ToY = -1)
 $vb = New-Object -ComObject VirtualBox.VirtualBox
 $s = New-Object -ComObject VirtualBox.Session
