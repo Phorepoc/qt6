@@ -2921,7 +2921,7 @@ index 00000000..578fe153
 +QT_END_NAMESPACE
 diff --git a/src/plugins/platforms/phorepoc/qphorepocintegration.h b/src/plugins/platforms/phorepoc/qphorepocintegration.h
 new file mode 100644
-index 00000000..9da4d4a8
+index 00000000..2080fc18
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocintegration.h
 @@ -0,0 +1,218 @@
@@ -3028,8 +3028,8 @@ index 00000000..9da4d4a8
 +};
 +
 +// The window's content is a bitmap of the font and bitmap server; the window server shows it like that of any other application. It keeps
-+// a reference, not a copy, and reads the bitmap when it composes the screen: a frame can be half painted when that happens. With
-+// QT_QPA_PHOREPOC_BITMAPS=2 there are two, one is shown while the other is painted; no benefit was measured, so one is the default.
++// a reference, not a copy, and reads the bitmap when it composes the screen: so there are two, and one is
++// shown while the other is painted. QT_QPA_PHOREPOC_BITMAPS sets another number, 1 to 3.
 +class QPhorepocBackingStore : public QPlatformBackingStore
 +{
 +public:
@@ -3273,7 +3273,7 @@ index 00000000..f4555353
 +#endif
 diff --git a/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
 new file mode 100644
-index 00000000..2c8f7ab5
+index 00000000..cac045ab
 --- /dev/null
 +++ b/src/plugins/platforms/phorepoc/qphorepocnative_phorepoc.cpp
 @@ -0,0 +1,643 @@
@@ -3315,7 +3315,7 @@ index 00000000..2c8f7ab5
 +static class CQtAppUi* TheUi;
 +static TTrapHandler* TheFrameworkTrap;
 +static TBool HasMouse;
-+// The wheel, as phorepoc/phewheel.h of Phorepoc's core describes it (from the core of 2026-12-28 on). A system without it answers KErrNotSupported.
++// The wheel, as phorepoc/phewheel.h of Phorepoc's core describes it. A system without it answers KErrNotSupported.
 +const TInt KWheelTake = 0x504A, KWheelEvent = 0x5057;
 +struct TWheelEvent
 +	{
