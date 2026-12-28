@@ -11,12 +11,13 @@ set -eu
 ARCH=${PHOREPOC_ARCH:?}
 case "$ARCH" in arm64|x64) ;; *) echo "Qt 6 is 64-bit only: ARCH must be arm64 or x64 (got $ARCH)"; exit 1 ;; esac
 R=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${QT6_OUT:-$R/out}; SRC=${QT6_SRC:-$R/src}; S=$PHOREPOC_BUILD/sis; mkdir -p "$S"
+[ -d "$PHOREPOC_BUILD/qt6/q/out" ] && D=$PHOREPOC_BUILD/qt6/q || D=$R	# prebuild.sh made them there; else on a PC
+OUT=${QT6_OUT:-$D/out}; SRC=${QT6_SRC:-$D/src}; S=$PHOREPOC_BUILD/sis; mkdir -p "$S"
 V=$(cat "$R/VERSION"); PV=${PHOREPOC_PACKAGE_VERSION:-$V}
 [ "${PV%%-*}" = "$V" ] || { echo "the package is $PV and Qt is $V"; exit 1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 sed "s/@VERSION@/$V/g; s/@TAG@/v$PV/g" "$R/recipes/SOURCE.txt" > "$T/SOURCE.txt"
-python3 "$R/recipes/notices.py" "$SRC" "$T/THIRD-PARTY.txt"
+[ -f "$D/out/THIRD-PARTY.txt" ] && cp "$D/out/THIRD-PARTY.txt" "$T/" || python3 "$R/recipes/notices.py" "$SRC" "$T/THIRD-PARTY.txt"
 L=!:/resource/qt6/licences
 F=()
 for f in "$OUT/$ARCH"/Qt6*.dll "$OUT/$ARCH"/qt6_*.dll "$OUT/$ARCH/phestdcxx.dll"; do F+=("$f=!:/sys/bin/$(basename "$f")"); done

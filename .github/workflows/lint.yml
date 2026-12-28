@@ -1,0 +1,36 @@
+# Copyright The Phorepoc Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# lint.yml -- quick checks on every push and pull request: Python compiles, shell scripts parse, every source file says its licence, the
+# patches fit the source archives they are for, and the packages' version is Qt's. The build is release.yml, on request only.
+name: lint
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The checks
+        run: bash recipes/lint.sh
+      - name: Qt's source archives and the patches
+        run: bash recipes/lint.sh patches /tmp/qt
+  commits:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Conventional Commit subjects
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/commit_lint.sh "https://raw.githubusercontent.com/${{ github.repository_owner }}/pdk/5c12177b400edc589456099d4d975008efe9b7e4/tools/ci/commit_lint.sh"
+          sh /tmp/commit_lint.sh "${{ github.event.before }}" "${{ github.sha }}"
+  layering:
+    uses: Phorepoc/pdk/.github/workflows/layering.yml@5c12177b400edc589456099d4d975008efe9b7e4

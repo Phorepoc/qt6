@@ -1,0 +1,93 @@
+# Copyright The Phorepoc Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# release.yml -- the packages of Qt 6 for 64-bit Phorepoc OS (qt6 and qt6-examples, for arm64 and x64), built by the pdk's package.yml
+# from Qt's own source archives, and the release with everything SOURCE.txt in the package promises: the packages, the unchanged source
+# archives of Qt with their checksums (recipes/sources.lock), and the patches.
+#
+# The version is Qt's (VERSION), not one that is counted from the commits: v6.12.1, and v6.12.1-1, v6.12.1-2 ... for another build of the
+# same Qt. A release is made only when somebody asks for it:
+#   a tag        git tag v6.12.1 && git push origin v6.12.1
+#   by hand      "Run workflow": with "publish" it makes the next free version of the commit, without it only builds (a trial)
+# A push to main builds nothing: a full build takes hours. lint.yml checks every push.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Make the release (otherwise only build)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The version of this build
+        id: v
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PUBLISH: ${{ github.event_name == 'push' && 'true' || inputs.publish }}
+        run: |
+          v=$(sh recipes/version.sh "$TAG")
+          echo "version $v, publish: $PUBLISH"
+          { echo "version=$v"; echo "publish=$PUBLISH"; } >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    uses: Phorepoc/pdk/.github/workflows/package.yml@5c12177b400edc589456099d4d975008efe9b7e4
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+      packages: read
+
+  publish:
+    needs: [version, package]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-files
+      - name: The files of the release
+        run: bash repo/recipes/release_files.sh out notes.md "${{ needs.version.outputs.version }}"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # an existing release is only topped up by a run of its own commit, never overwritten from another one
+          if gh release view "$VERSION" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            at=$(gh api "repos/${{ github.repository }}/commits/$VERSION" -q .sha)
+            [ "$at" = "${{ github.sha }}" ] || { echo "::error::$VERSION is already released from $at, not ${{ github.sha }}: nothing uploaded"; exit 1; }
+          else
+            gh release create "$VERSION" -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Qt ${VERSION#v}" \
+              --notes-file notes.md
+          fi
+          gh release upload "$VERSION" out/* -R "${{ github.repository }}" --clobber
+      - name: Refresh the Catalogue index
+        uses: Phorepoc/pdk/.github/actions/index-refresh@5c12177b400edc589456099d4d975008efe9b7e4
+        with:
+          token: ${{ secrets.INDEX_DISPATCH_TOKEN }}

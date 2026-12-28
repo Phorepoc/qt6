@@ -17,7 +17,7 @@ for f in ${SYSLIBS:-euser hal efsrv bafl libc libm libpthread libdl pheeh charco
 	else echo "no $r"; fi
 done
 # the headers of OpenGL ES and EGL (Khronos, by way of Mesa), and the two libraries as files that CMake can find
-mkdir -p $SYSIMG/gl; for d in EGL GLES2 GLES3 KHR; do cp -r ${MESA:-$T/mesa-symbian/mesa}/include/$d $SYSIMG/gl/; done
-touch $SYSIMG/libEGL.dll $SYSIMG/libGLESv2.dll
+M=${MESA:-$T/mesa-symbian/mesa}/include; mkdir -p $SYSIMG/gl	# (only OPENGL=1 needs them)
+if [ -d $M ]; then for d in EGL GLES2 GLES3 KHR; do cp -r $M/$d $SYSIMG/gl/; done; touch $SYSIMG/libEGL.dll $SYSIMG/libGLESv2.dll; fi
 cp $SB/ehrt-$ARCH/libgcc_eh.a $SB/ehrt-$ARCH/libsupc++.a $OUT/
 ls $SYSIMG | wc -l; du -sh $SYSIMG

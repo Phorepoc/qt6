@@ -6,7 +6,7 @@
 ARCH=${ARCH:-x64}
 QTV=$(cat /q/VERSION)
 T=${T:-/w}	# the tree of the image: core, pdk, build (in.sh gives it: TREE of local.sh)
-export PHOREPOC_PDK=$T/pdk PHOREPOC_CORE=$T/core PHOREPOC_SYMBIAN=$T/core/symbian PHOREPOC_BUILD=/qt/build$([ "$ARCH" = x64 ] || echo -$ARCH) PHOREPOC_ARCH=$ARCH
+export PHOREPOC_PDK=$T/pdk PHOREPOC_CORE=$T/core PHOREPOC_SYMBIAN=${SYMBIAN_SRC:-$T/core/symbian} PHOREPOC_BUILD=/qt/build$([ "$ARCH" = x64 ] || echo -$ARCH) PHOREPOC_ARCH=$ARCH
 export PYTHONDONTWRITEBYTECODE=1
 if [ "$ARCH" = arm64 ]; then CROSS=aarch64-linux-gnu-; LTRIP=aarch64-unknown-elf; else CROSS=; LTRIP=x86_64-unknown-elf; fi
 V=${V:-}                              # a second build next to the first (V=-bare)

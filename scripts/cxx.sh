@@ -9,7 +9,7 @@ set -u
 TAR=/q/dl/gcc-$GCCV.tar.xz
 mkdir -p /q/dl $W/bin
 if [ ! -d $GCC_SRC/libstdc++-v3 ]; then
-	[ -f $TAR ] || curl -fsSL --retry 3 -o $TAR https://ftp.gnu.org/gnu/gcc/gcc-$GCCV/gcc-$GCCV.tar.xz || exit 1
+	[ -f $TAR ] || curl -fsSL --retry 5 --retry-all-errors -o $TAR https://ftp.gnu.org/gnu/gcc/gcc-$GCCV/gcc-$GCCV.tar.xz || exit 1
 	echo "0845e9621c9543a13f484e94584a49ffc0129970e9914624235fc1d061a0c083  $TAR" | sha256sum -c || exit 1
 	tar -C $W -xf $TAR gcc-$GCCV/libstdc++-v3 gcc-$GCCV/libgcc gcc-$GCCV/include gcc-$GCCV/config gcc-$GCCV/gcc/DATESTAMP gcc-$GCCV/gcc/BASE-VER \
 		gcc-$GCCV/gcc/DEV-PHASE gcc-$GCCV/config.guess gcc-$GCCV/config.sub gcc-$GCCV/install-sh gcc-$GCCV/ltmain.sh gcc-$GCCV/missing \
