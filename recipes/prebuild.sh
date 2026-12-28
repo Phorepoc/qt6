@@ -45,7 +45,7 @@ for m in qtbase qtsvg qtshadertools qtdeclarative; do
 done
 ln -sfn "/qt/src" "$Q/src"
 $SUDO ln -sfn "$Q" /q; $SUDO ln -sfn "$CXXRT" /cxxrt
-W=$(mktemp -d); ln -s "$PHOREPOC_PDK" "$W/pdk"; ln -s "$PHOREPOC_CORE" "$W/core"; ln -s "$B" "$W/build"
+W=/qt/tree; mkdir -p $W; ln -sfn "$PHOREPOC_PDK" $W/pdk; ln -sfn "$PHOREPOC_CORE" $W/core; ln -sfn "$B" $W/build	# (the build files keep these paths)
 export T=$W SYMBIAN_SRC=$PHOREPOC_SYMBIAN JOBS=${JOBS:-$(nproc)} MAXVOL=${MAXVOL:-60000} MINFREE=${MINFREE:-1000}
 cd "$Q"
 set -o pipefail

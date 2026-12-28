@@ -8,7 +8,7 @@
 set -eu
 SB=${SB:-$T/build}
 B=$PHOREPOC_BUILD; mkdir -p $B $SYSIMG
-for d in epoc32 osview; do [ -e $B/$d ] || ln -s $SB/$d $B/$d; done
+for d in epoc32 osview; do ln -sfn $SB/$d $B/$d; done
 [ -d $B/casefix ] || mkdir $B/casefix		# the case-folded mirror is only the registry build's last fallback
 for f in ${SYSLIBS:-euser hal efsrv bafl libc libm libpthread libdl pheeh charconv ws32 fbscli bitgdi gdi cone esock insock c32 flogger centralrepository apgrfx apparc eikcore etext fntstr clipboard libEGL libGLESv2 phgl libz estor syslangutil featmgr sysutil platformenv apmime commonengine avkon aknlayout2 aknskins aknskinsrv egul eikcoctl eikctl eikdlg fepbase ptiengine uiklaf}; do
 	r=$f.dll
