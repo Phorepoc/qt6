@@ -6502,3 +6502,4 @@ __emutls_register_common
 __gcclibcxx_demangle_callback
 __once_proxy
 hypotf
+__cxa_finalize

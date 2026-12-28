@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 The port's own files are licensed under AGPL-3.0-only (LICENSES/AGPL-3.0-only.txt), except these:
 
-- port/compat, port/cxxrt, port/include and port/defs, which become part of Qt's libraries and of programs that use them: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- port/compat, port/cxxrt, port/include, port/defs, port/toolchain/dll_end.cpp and port/toolchain/exe_end.cxx, which become part of Qt's libraries and of programs that use them: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 - port/toolchain/emutls_plugin.cc, a plug-in for GCC: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt)
 
 The Phorepoc Build Output Exception, version 1.0 (LICENSES/LicenseRef-Phorepoc-Build-Output-Exception-1.0.txt) applies to these tools: port/toolchain/p64ld.py and port/toolchain/rt.py. The code and the tables that they write into the files they produce are Runtime Material.

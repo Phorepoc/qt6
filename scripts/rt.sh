@@ -30,6 +30,8 @@ for f in /cxxrt/os/src/cxxrt/compat/*.c; do $W/bin/pp-gcc -O2 -w -ffunction-sect
 for f in /q/port/compat/*.c; do [ -f $f ] || continue; $W/bin/pp-gcc -O2 -Wall -ffunction-sections -c $f -o $T/q_$(basename $f .c).o || exit 1; done
 for f in /q/port/compat/*.cpp; do $W/bin/sym-g++ $SYSDEF -idirafter $PHOREPOC_SYMBIAN/symbian-2010/oss.API_REF.Public_API/epoc32/include -c $f -o $T/$(basename $f .cpp).o || exit 1; done
 for f in /q/port/compat/*.cxx; do $W/bin/pp-g++ -std=gnu++20 -O2 -Wall -ffunction-sections -c $f -o $T/$(basename $f .cxx).o || exit 1; done
+# --- the end of an image: its static objects (p64ld.py links these)
+$W/bin/sym-g++ -c /q/port/toolchain/dll_end.cpp -o $RT/dll_end.o && $W/bin/pp-g++ -O2 -Wall -c /q/port/toolchain/exe_end.cxx -o $RT/exe_end.o || exit 1
 rm -f $RT/libphcompat.a; ${CROSS}ar rcs $RT/libphcompat.a $T/*.o
 # --- emulated TLS (port/cxxrt/emutls.cpp), in phestdcxx.dll only
 E=$T/emutls.o; if has tls; then E=; else $W/bin/sym-g++ -c /q/port/cxxrt/emutls.cpp -o $E || exit 1; fi

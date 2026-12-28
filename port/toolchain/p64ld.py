@@ -197,15 +197,16 @@ def main():
     for s in SYSTEM:
         add_dll(os.path.join(SYSIMG, s + ".dll"))
 
+    BODY = "_E32Dll" if E.get("P64_ARCH") == "arm64" else "_E32Dll_Body"          # port/toolchain/dll_end.cpp
     entry = "_E32Startup" if exe else "_E32Dll"
     rt = []
     if exe:
-        rt = [os.path.join(RT, x) for x in ("rt_exe.o", "rt_crt0.o")]
+        rt = [os.path.join(RT, x) for x in ("rt_exe.o", "rt_crt0.o")] + ([] if nolibs else [os.path.join(RT, "exe_end.o")])
     else:
         o = os.path.join(work, "entry.o")
         flags = open(os.path.join(RT, "rt.flags")).read().split("\n")
-        run([CROSS + "g++", *[f for f in flags if f], "-DDLL_UID3=0x%08x" % uid3, "-c", open(os.path.join(RT, "rt.entry")).read().strip(), "-o", o])
-        rt = [o, os.path.join(RT, "rt_dll_tls.o"), os.path.join(RT, "rt_dll_file.o")]
+        run([CROSS + "g++", *[f for f in flags if f], "-DDLL_UID3=0x%08x" % uid3, *([] if nolibs else ["-D%s=phq_system_dll_entry" % BODY]), "-c", open(os.path.join(RT, "rt.entry")).read().strip(), "-o", o])
+        rt = [o, os.path.join(RT, "rt_dll_tls.o"), os.path.join(RT, "rt_dll_file.o")] + ([] if nolibs else [os.path.join(RT, "dll_end.o")])
     elf = out + ".elf"
     cmd = [CROSS + "g++", *LF, "-Wl,-soname," + name, "-Wl,-e," + entry, "-Wl,-u," + entry, *extra, *rt,
            "-Wl,--start-group", *objs, "-Wl,--end-group", "-Wl,--exclude-libs,libphcompat.a:libssl.a:libcrypto.a", *[p[1] for p in provs], "-lgcc", "-o", elf]

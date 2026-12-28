@@ -36,3 +36,7 @@ Qt6QuickControls2Impl	0xE7016A27
 Qt6QuickControls2Basic	0xE7016A28
 Qt6QuickControls2BasicStyleImpl	0xE7016A29
 ldrprobe	0xE7016A1C
+dllendtest	0xE7016A1E	# the program; the library = 0xE7016A1D
+qt6widgets	0xE7016A30
+qt6quick	0xE7016A31
+# packages: Qt 6 = 0xE7016AF0, Qt 6 examples = 0xE7016AF1 (recipes/sis.sh)
